@@ -100,6 +100,9 @@ class RemoteControllerState {
   final String? rightMudraWire;
   final String? leftMudraWire;
   final String? handTrackingSource;
+  /// Receiver-owned revision shared by every controller update for a capture.
+  /// Zero means that this receiver has not published a hand observation yet.
+  final int handFrameRevision;
   final double? visorU;
   final double? visorV;
   final double? visorWidth;
@@ -178,6 +181,7 @@ class RemoteControllerState {
     this.rightMudraWire,
     this.leftMudraWire,
     this.handTrackingSource,
+    this.handFrameRevision = 0,
     this.visorU,
     this.visorV,
     this.visorWidth,

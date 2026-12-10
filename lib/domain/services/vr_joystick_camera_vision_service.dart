@@ -1596,14 +1596,17 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       _latestMiniFrameBase64 ??= base64Encode(_latestMiniFrame!);
     }
     final metricRange = currentRangeMeters;
-    final mlHandsActive = hasFreshMlHandSample &&
-        (_mlRightHandConfidence > 0 || _mlLeftHandConfidence > 0);
-    final effectiveRightU = mlHandsActive && _mlRightHandU != null
-        ? _mlRightHandU!
-        : _handU;
-    final effectiveRightV = mlHandsActive && _mlRightHandV != null
-        ? _mlRightHandV!
-        : _handV;
+    // An empty inference is a new capture too: publish it to clear both hands.
+    final mlHandsActive = hasFreshMlHandSample;
+    // Only the front camera computes the heuristic hand. The rear camera
+    // continues publishing feet and previews while this capture remains cached.
+    final handFrameUs = mlHandsActive
+        ? _lastMlHandSampleUs
+        : hasFreshFrontCameraSample
+        ? _lastFrontFrameUs
+        : null;
+    final effectiveRightU = mlHandsActive ? _mlRightHandU : _handU;
+    final effectiveRightV = mlHandsActive ? _mlRightHandV : _handV;
     final effectiveRightConf = mlHandsActive
         ? _mlRightHandConfidence
         : handConfidence;
@@ -1614,6 +1617,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
           ? null
           : _round3(metricRange),
       'rangeSource': metricRange == null ? null : 'calibrated_acoustic_echo',
+      VrJoystickConstants.fieldHandFrameUs: handFrameUs,
       'opticalEstimated': !mlHandsActive,
       'opticalSource': mlHandsActive
           ? 'mediapipe_hand_21'
@@ -1623,19 +1627,21 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       VrJoystickConstants.fieldRightFootU: _round3(_rightFootU),
       VrJoystickConstants.fieldRightFootV: _round3(_rightFootV),
       VrJoystickConstants.fieldFeetConfidence: _round3(feetConfidence),
-      VrJoystickConstants.fieldHandU: _round3(effectiveRightU),
-      VrJoystickConstants.fieldHandV: _round3(effectiveRightV),
+      VrJoystickConstants.fieldHandU: effectiveRightU == null
+          ? null
+          : _round3(effectiveRightU),
+      VrJoystickConstants.fieldHandV: effectiveRightV == null
+          ? null
+          : _round3(effectiveRightV),
       VrJoystickConstants.fieldHandConfidence: _round3(effectiveRightConf),
       if (mlHandsActive) ...{
-        VrJoystickConstants.fieldHandSource: 'mediapipe_21',
         VrJoystickConstants.fieldRightHandDepth: _mlRightHandDepthMeters == null
             ? null
             : _round3(_mlRightHandDepthMeters!),
         VrJoystickConstants.fieldRightHandPinch: _round3(_mlRightHandPinch),
         VrJoystickConstants.fieldRightHandPinchFinger:
             _mlRightHandPinchFinger?.name,
-        VrJoystickConstants.fieldRightHandGesture:
-            _mlRightHandPosture.wireName,
+        VrJoystickConstants.fieldRightHandGesture: _mlRightHandPosture.wireName,
         VrJoystickConstants.fieldRightHandOpenness: _round3(
           _mlRightHandOpenness,
         ),
@@ -1655,14 +1661,20 @@ class VrJoystickCameraVisionService extends ChangeNotifier
         VrJoystickConstants.fieldLeftHandPinchFinger:
             _mlLeftHandPinchFinger?.name,
         VrJoystickConstants.fieldLeftHandGesture: _mlLeftHandPosture.wireName,
-        VrJoystickConstants.fieldLeftHandOpenness: _round3(
-          _mlLeftHandOpenness,
-        ),
-        if (_mlRightMudraWire != null)
-          VrJoystickConstants.fieldRightMudraWire: _mlRightMudraWire,
-        if (_mlLeftMudraWire != null)
-          VrJoystickConstants.fieldLeftMudraWire: _mlLeftMudraWire,
+        VrJoystickConstants.fieldLeftHandOpenness: _round3(_mlLeftHandOpenness),
+      } else ...{
+        VrJoystickConstants.fieldLeftHandConfidence: 0.0,
       },
+      // Explicitly clear both wires on older visors that applied sparse deltas.
+      VrJoystickConstants.fieldHandSource: mlHandsActive
+          ? 'mediapipe_21'
+          : 'heuristic_edges_chroma',
+      VrJoystickConstants.fieldRightMudraWire: mlHandsActive
+          ? _mlRightMudraWire
+          : null,
+      VrJoystickConstants.fieldLeftMudraWire: mlHandsActive
+          ? _mlLeftMudraWire
+          : null,
       VrJoystickConstants.fieldVisorU: _round3(_visorU),
       VrJoystickConstants.fieldVisorV: _round3(_visorV),
       VrJoystickConstants.fieldVisorWidth: _round3(_visorWidth),

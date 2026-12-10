@@ -250,6 +250,7 @@ abstract final class VrJoystickConstants {
   static const String fieldRightMudraWire = 'rM';
   static const String fieldLeftMudraWire = 'lM';
   static const String fieldHandSource = 'handSrc';
+  static const String fieldHandFrameUs = 'handFrameUs';
   static const String fieldVisorU = 'visorU';
   static const String fieldVisorV = 'visorV';
   static const String fieldVisorWidth = 'visorWidth';

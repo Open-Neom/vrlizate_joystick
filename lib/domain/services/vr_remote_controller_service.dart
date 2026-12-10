@@ -483,6 +483,7 @@ class VrRemoteControllerService {
         rightMudraWire: src.rightMudraWire,
         leftMudraWire: src.leftMudraWire,
         handTrackingSource: src.handTrackingSource,
+        handFrameRevision: src.handFrameRevision,
         visorU: src.visorU,
         visorV: src.visorV,
         visorWidth: src.visorWidth,
@@ -536,6 +537,26 @@ class VrRemoteControllerService {
             passthroughMix: next.passthroughMix,
             passthroughActive: next.passthroughActive,
             spatialHudVisible: next.spatialHudVisible,
+            handU: next.handU,
+            handV: next.handV,
+            handConfidence: next.handConfidence,
+            rightHandDepthMeters: next.rightHandDepthMeters,
+            rightHandPinchStrength: next.rightHandPinchStrength,
+            rightHandPinchFinger: next.rightHandPinchFinger,
+            rightHandGesture: next.rightHandGesture,
+            rightHandOpenness: next.rightHandOpenness,
+            leftHandU: next.leftHandU,
+            leftHandV: next.leftHandV,
+            leftHandConfidence: next.leftHandConfidence,
+            leftHandDepthMeters: next.leftHandDepthMeters,
+            leftHandPinchStrength: next.leftHandPinchStrength,
+            leftHandPinchFinger: next.leftHandPinchFinger,
+            leftHandGesture: next.leftHandGesture,
+            leftHandOpenness: next.leftHandOpenness,
+            rightMudraWire: next.rightMudraWire,
+            leftMudraWire: next.leftMudraWire,
+            handTrackingSource: next.handTrackingSource,
+            handFrameRevision: next.handFrameRevision,
           );
         }
       }
@@ -1185,6 +1206,7 @@ class VrRemoteControllerService {
 
   void _ensureInputWatchdog() {
     _inputWatchdog ??= Timer.periodic(watchdogInterval, (_) {
+      _expireHandFrame(_nowUs);
       final received = _lastStateReceivedUs;
       if (received != null &&
           _nowUs - received >= inputTimeout.inMicroseconds) {
@@ -1218,6 +1240,8 @@ class VrRemoteControllerService {
     _client = socket;
     _ensureInputWatchdog();
     _lastSequence = null;
+    _lastHandCaptureUs = null;
+    _lastLegacyHandFields = null;
     _wireFormat = null;
     _fallbackSequence = 0;
     _lastStateReceivedUs = null;
@@ -1228,6 +1252,7 @@ class VrRemoteControllerService {
     _heldCaptionAckRevision = null;
     _modeControlSupported = false;
     _lastModeSentUs = null;
+    _invalidateHandFrame();
     _releaseInputs(controllerVisible: true);
     if (previous == null) _connectionController.add(true);
     if (previous != null) {
@@ -1246,6 +1271,7 @@ class VrRemoteControllerService {
       (data) {
         if (!identical(socket, _client) || _disposed) return;
         final now = _nowUs;
+        _expireHandFrame(now);
         if (now - _rateWindowStartUs >= Duration.microsecondsPerSecond) {
           _rateWindowStartUs = now;
           _rateWindowCount = 0;
@@ -1342,6 +1368,26 @@ class VrRemoteControllerService {
               passthroughMix: _latchedPassthroughMix,
               passthroughActive: _latchedPassthroughActive,
               spatialHudVisible: _latchedSpatialHudVisible,
+              handU: _latchedHandU,
+              handV: _latchedHandV,
+              handConfidence: _latchedHandConfidence,
+              rightHandDepthMeters: _latchedRightHandDepthMeters,
+              rightHandPinchStrength: _latchedRightHandPinchStrength,
+              rightHandPinchFinger: _latchedRightHandPinchFinger,
+              rightHandGesture: _latchedRightHandGesture,
+              rightHandOpenness: _latchedRightHandOpenness,
+              leftHandU: _latchedLeftHandU,
+              leftHandV: _latchedLeftHandV,
+              leftHandConfidence: _latchedLeftHandConfidence,
+              leftHandDepthMeters: _latchedLeftHandDepthMeters,
+              leftHandPinchStrength: _latchedLeftHandPinchStrength,
+              leftHandPinchFinger: _latchedLeftHandPinchFinger,
+              leftHandGesture: _latchedLeftHandGesture,
+              leftHandOpenness: _latchedLeftHandOpenness,
+              rightMudraWire: _latchedRightMudraWire,
+              leftMudraWire: _latchedLeftMudraWire,
+              handTrackingSource: _latchedHandTrackingSource,
+              handFrameRevision: _handFrameRevision,
               orientation: _predictedOrientation.clone(),
               angularVelocity: pose.angularVelocity,
               isTriggerPressed: trigger,
@@ -1727,6 +1773,7 @@ class VrRemoteControllerService {
             rightMudraWire: _latchedRightMudraWire,
             leftMudraWire: _latchedLeftMudraWire,
             handTrackingSource: _latchedHandTrackingSource,
+            handFrameRevision: _handFrameRevision,
             visorU: _latchedVisorU,
             visorV: _latchedVisorV,
             visorWidth: _latchedVisorWidth,
@@ -1789,6 +1836,11 @@ class VrRemoteControllerService {
   String? _latchedRightMudraWire;
   String? _latchedLeftMudraWire;
   String? _latchedHandTrackingSource;
+  int _handFrameRevision = 0;
+  int? _lastHandCaptureUs;
+  int? _lastHandReceivedUs;
+  List<Object?>? _lastLegacyHandFields;
+  static const _handFreshnessUs = 750000;
   double? _latchedVisorU;
   double? _latchedVisorV;
   double? _latchedVisorWidth;
@@ -1819,80 +1871,7 @@ class VrRemoteControllerService {
     _latchedFeetConfidence =
         finiteNum(VrJoystickConstants.fieldFeetConfidence) ??
         _latchedFeetConfidence;
-    _latchedHandU = finiteNum(VrJoystickConstants.fieldHandU) ?? _latchedHandU;
-    _latchedHandV = finiteNum(VrJoystickConstants.fieldHandV) ?? _latchedHandV;
-    _latchedHandConfidence =
-        finiteNum(VrJoystickConstants.fieldHandConfidence) ??
-        _latchedHandConfidence;
-    if (json.containsKey(VrJoystickConstants.fieldRightHandDepth)) {
-      _latchedRightHandDepthMeters = finiteNum(
-        VrJoystickConstants.fieldRightHandDepth,
-      );
-    }
-    if (json.containsKey(VrJoystickConstants.fieldRightHandPinch)) {
-      _latchedRightHandPinchStrength = finiteNum(
-        VrJoystickConstants.fieldRightHandPinch,
-      );
-    }
-    if (json.containsKey(VrJoystickConstants.fieldRightHandPinchFinger)) {
-      final f = json[VrJoystickConstants.fieldRightHandPinchFinger];
-      _latchedRightHandPinchFinger = f is String && f.isNotEmpty ? f : null;
-    }
-    if (json.containsKey(VrJoystickConstants.fieldRightHandGesture)) {
-      final g = json[VrJoystickConstants.fieldRightHandGesture];
-      _latchedRightHandGesture = g is String && g.isNotEmpty ? g : null;
-    }
-    if (json.containsKey(VrJoystickConstants.fieldRightHandOpenness)) {
-      _latchedRightHandOpenness = finiteNum(
-        VrJoystickConstants.fieldRightHandOpenness,
-      );
-    }
-    if (json.containsKey(VrJoystickConstants.fieldLeftHandU)) {
-      _latchedLeftHandU = finiteNum(VrJoystickConstants.fieldLeftHandU);
-    }
-    if (json.containsKey(VrJoystickConstants.fieldLeftHandV)) {
-      _latchedLeftHandV = finiteNum(VrJoystickConstants.fieldLeftHandV);
-    }
-    if (json.containsKey(VrJoystickConstants.fieldLeftHandConfidence)) {
-      _latchedLeftHandConfidence = finiteNum(
-        VrJoystickConstants.fieldLeftHandConfidence,
-      );
-    }
-    if (json.containsKey(VrJoystickConstants.fieldLeftHandDepth)) {
-      _latchedLeftHandDepthMeters = finiteNum(
-        VrJoystickConstants.fieldLeftHandDepth,
-      );
-    }
-    if (json.containsKey(VrJoystickConstants.fieldLeftHandPinch)) {
-      _latchedLeftHandPinchStrength = finiteNum(
-        VrJoystickConstants.fieldLeftHandPinch,
-      );
-    }
-    if (json.containsKey(VrJoystickConstants.fieldLeftHandPinchFinger)) {
-      final f = json[VrJoystickConstants.fieldLeftHandPinchFinger];
-      _latchedLeftHandPinchFinger = f is String && f.isNotEmpty ? f : null;
-    }
-    if (json.containsKey(VrJoystickConstants.fieldLeftHandGesture)) {
-      final g = json[VrJoystickConstants.fieldLeftHandGesture];
-      _latchedLeftHandGesture = g is String && g.isNotEmpty ? g : null;
-    }
-    if (json.containsKey(VrJoystickConstants.fieldLeftHandOpenness)) {
-      _latchedLeftHandOpenness = finiteNum(
-        VrJoystickConstants.fieldLeftHandOpenness,
-      );
-    }
-    if (json.containsKey(VrJoystickConstants.fieldRightMudraWire)) {
-      final m = json[VrJoystickConstants.fieldRightMudraWire];
-      _latchedRightMudraWire = m is String && m.isNotEmpty ? m : null;
-    }
-    if (json.containsKey(VrJoystickConstants.fieldLeftMudraWire)) {
-      final m = json[VrJoystickConstants.fieldLeftMudraWire];
-      _latchedLeftMudraWire = m is String && m.isNotEmpty ? m : null;
-    }
-    final handSrc = json[VrJoystickConstants.fieldHandSource];
-    if (handSrc is String && handSrc.isNotEmpty) {
-      _latchedHandTrackingSource = handSrc;
-    }
+    _ingestHandFrame(json);
     _latchedVisorU =
         finiteNum(VrJoystickConstants.fieldVisorU) ?? _latchedVisorU;
     _latchedVisorV =
@@ -1907,6 +1886,134 @@ class VrRemoteControllerService {
     if (frame is String && frame.isNotEmpty && frame.length <= 1600) {
       _latchedJoystickMiniFrame = frame;
     }
+  }
+
+  void _expireHandFrame(int now) {
+    final received = _lastHandReceivedUs;
+    if (received != null && now - received > _handFreshnessUs) {
+      _invalidateHandFrame();
+      _emitWithLatchedPassthrough();
+    }
+  }
+
+  void _ingestHandFrame(Map<String, dynamic> json) {
+    final framed = json.containsKey(VrJoystickConstants.fieldHandFrameUs);
+    if (framed) {
+      final stamp = json[VrJoystickConstants.fieldHandFrameUs];
+      if (stamp == null) {
+        _invalidateHandFrame();
+        return;
+      }
+      if (stamp is! int || stamp < 0) return;
+      final previous = _lastHandCaptureUs;
+      if (previous != null && stamp < previous) return;
+      // The camera heuristic can arrive before ML finishes on the same frame.
+      final upgradesHeuristic =
+          _lastHandReceivedUs != null &&
+          _latchedHandTrackingSource != 'mediapipe_21' &&
+          json[VrJoystickConstants.fieldHandSource] == 'mediapipe_21';
+      if (stamp == previous && !upgradesHeuristic) return;
+      _lastHandCaptureUs = stamp;
+    } else if (!json.containsKey(VrJoystickConstants.fieldHandConfidence) &&
+        !json.containsKey(VrJoystickConstants.fieldLeftHandConfidence) &&
+        !json.containsKey(VrJoystickConstants.fieldHandSource) &&
+        !json.containsKey(VrJoystickConstants.fieldHandU) &&
+        !json.containsKey(VrJoystickConstants.fieldHandV) &&
+        !json.containsKey(VrJoystickConstants.fieldLeftHandU) &&
+        !json.containsKey(VrJoystickConstants.fieldLeftHandV) &&
+        !json.containsKey(VrJoystickConstants.fieldRightMudraWire) &&
+        !json.containsKey(VrJoystickConstants.fieldLeftMudraWire)) {
+      // Range, feet or preview alone are not new hand evidence.
+      return;
+    } else {
+      // Older cameras supplied no capture ID. Identical hand data can be
+      // retransmitted alongside fresh audio, feet or a preview.
+      final fields = <Object?>[
+        json[VrJoystickConstants.fieldHandSource],
+        json[VrJoystickConstants.fieldHandU],
+        json[VrJoystickConstants.fieldHandV],
+        json[VrJoystickConstants.fieldHandConfidence],
+        json[VrJoystickConstants.fieldRightHandDepth],
+        json[VrJoystickConstants.fieldRightHandPinch],
+        json[VrJoystickConstants.fieldRightHandPinchFinger],
+        json[VrJoystickConstants.fieldRightHandGesture],
+        json[VrJoystickConstants.fieldRightHandOpenness],
+        json[VrJoystickConstants.fieldRightMudraWire],
+        json[VrJoystickConstants.fieldLeftHandU],
+        json[VrJoystickConstants.fieldLeftHandV],
+        json[VrJoystickConstants.fieldLeftHandConfidence],
+        json[VrJoystickConstants.fieldLeftHandDepth],
+        json[VrJoystickConstants.fieldLeftHandPinch],
+        json[VrJoystickConstants.fieldLeftHandPinchFinger],
+        json[VrJoystickConstants.fieldLeftHandGesture],
+        json[VrJoystickConstants.fieldLeftHandOpenness],
+        json[VrJoystickConstants.fieldLeftMudraWire],
+      ];
+      if (listEquals(_lastLegacyHandFields, fields)) return;
+      _lastLegacyHandFields = fields;
+    }
+    _lastHandReceivedUs = _nowUs;
+    _handFrameRevision++;
+    _replaceHandSnapshot(json);
+  }
+
+  void _invalidateHandFrame() {
+    if (_lastHandReceivedUs == null) return;
+    _lastHandReceivedUs = null;
+    _handFrameRevision++;
+    _replaceHandSnapshot(const {});
+  }
+
+  // Each detector capture describes BOTH hands. Absent optional fields in old
+  // senders mean that the hand/wire disappeared, not a delta to the last pose.
+  void _replaceHandSnapshot(Map<String, dynamic> json) {
+    double? number(String key) {
+      final v = json[key];
+      return v is num && v.isFinite ? v.toDouble() : null;
+    }
+
+    String? text(String key) {
+      final v = json[key];
+      return v is String && v.isNotEmpty ? v : null;
+    }
+
+    _latchedHandTrackingSource = text(VrJoystickConstants.fieldHandSource);
+    _latchedHandU = number(VrJoystickConstants.fieldHandU);
+    _latchedHandV = number(VrJoystickConstants.fieldHandV);
+    _latchedHandConfidence = number(VrJoystickConstants.fieldHandConfidence);
+    _latchedRightHandDepthMeters = number(
+      VrJoystickConstants.fieldRightHandDepth,
+    );
+    _latchedRightHandPinchStrength = number(
+      VrJoystickConstants.fieldRightHandPinch,
+    );
+    _latchedRightHandPinchFinger = text(
+      VrJoystickConstants.fieldRightHandPinchFinger,
+    );
+    _latchedRightHandGesture = text(VrJoystickConstants.fieldRightHandGesture);
+    _latchedRightHandOpenness = number(
+      VrJoystickConstants.fieldRightHandOpenness,
+    );
+    _latchedRightMudraWire = text(VrJoystickConstants.fieldRightMudraWire);
+    _latchedLeftHandU = number(VrJoystickConstants.fieldLeftHandU);
+    _latchedLeftHandV = number(VrJoystickConstants.fieldLeftHandV);
+    _latchedLeftHandConfidence = number(
+      VrJoystickConstants.fieldLeftHandConfidence,
+    );
+    _latchedLeftHandDepthMeters = number(
+      VrJoystickConstants.fieldLeftHandDepth,
+    );
+    _latchedLeftHandPinchStrength = number(
+      VrJoystickConstants.fieldLeftHandPinch,
+    );
+    _latchedLeftHandPinchFinger = text(
+      VrJoystickConstants.fieldLeftHandPinchFinger,
+    );
+    _latchedLeftHandGesture = text(VrJoystickConstants.fieldLeftHandGesture);
+    _latchedLeftHandOpenness = number(
+      VrJoystickConstants.fieldLeftHandOpenness,
+    );
+    _latchedLeftMudraWire = text(VrJoystickConstants.fieldLeftMudraWire);
   }
 
   /// Directly updates the latched Breakthrough/Passthrough mix (`0.0 .. 1.0`)
@@ -1996,6 +2103,7 @@ class VrRemoteControllerService {
       rightMudraWire: _latchedRightMudraWire,
       leftMudraWire: _latchedLeftMudraWire,
       handTrackingSource: _latchedHandTrackingSource,
+      handFrameRevision: _handFrameRevision,
       visorU: _latchedVisorU,
       visorV: _latchedVisorV,
       visorWidth: _latchedVisorWidth,
@@ -2147,6 +2255,7 @@ class VrRemoteControllerService {
       rightMudraWire: _latchedRightMudraWire,
       leftMudraWire: _latchedLeftMudraWire,
       handTrackingSource: _latchedHandTrackingSource,
+      handFrameRevision: _handFrameRevision,
       visorU: _latchedVisorU,
       visorV: _latchedVisorV,
       visorWidth: _latchedVisorWidth,
@@ -2260,6 +2369,7 @@ class VrRemoteControllerService {
     unawaited(_closeLink(socket, closeCode, closeReason));
     _lastStateReceivedUs = null;
     _lastAcceptedStateUs = null;
+    _invalidateHandFrame();
     _releaseInputs();
     if (!_disposed) _connectionController.add(false);
   }
@@ -2304,6 +2414,7 @@ class VrRemoteControllerService {
       rightMudraWire: _latchedRightMudraWire,
       leftMudraWire: _latchedLeftMudraWire,
       handTrackingSource: _latchedHandTrackingSource,
+      handFrameRevision: _handFrameRevision,
       visorU: _latchedVisorU,
       visorV: _latchedVisorV,
       visorWidth: _latchedVisorWidth,
