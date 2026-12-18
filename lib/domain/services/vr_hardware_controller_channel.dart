@@ -502,7 +502,7 @@ class VrRawHardwareControllerEvent {
 }
 
 /// System panels are handled once by the active host, never by the scene.
-enum VrHardwareMenuAction { apps, settings }
+enum VrHardwareMenuAction { apps, settings, quickMenu, voiceStart, voiceStop }
 
 /// Platform channel bridge to Android's native `VrHardwareControllerPlugin`.
 class VrHardwareControllerChannel {
@@ -643,6 +643,43 @@ class VrHardwareControllerChannel {
           _heldMenus.remove(id);
         } else if (event.repeatCount == 0 && _heldMenus.add(id)) {
           _menus.add(menu);
+        }
+        return;
+      }
+    }
+    // Official LinYuvo KS31-04 Dual-Hand global shortcuts across every scene:
+    // - Left ZL (104) or Capture O (110): Push-to-Talk / Tap-to-Talk for Itzli AI
+    // - Right + (108): Unified VRlizate Quick Menu
+    // - Left − (109): VRlizate Settings
+    if (!event.isVrParkKey &&
+        event.kind == VrRawHardwareEventKind.key &&
+        _menus.hasListener &&
+        (event.hand != VrControllerHand.none || event.vendorId == 0x057E)) {
+      final devId = event.deviceId ?? 0;
+      if (event.hand == VrControllerHand.left &&
+          (event.keyCode == 104 || event.keyCode == 110)) {
+        final holdKey = (devId, VrHardwareMenuAction.voiceStart);
+        if (event.pressed) {
+          if (event.repeatCount == 0 && _heldMenus.add(holdKey)) {
+            _menus.add(VrHardwareMenuAction.voiceStart);
+          }
+        } else if (_heldMenus.remove(holdKey)) {
+          _menus.add(VrHardwareMenuAction.voiceStop);
+        }
+      } else if (event.hand == VrControllerHand.right && event.keyCode == 108) {
+        final holdKey = (devId, VrHardwareMenuAction.quickMenu);
+        if (!event.pressed) {
+          _heldMenus.remove(holdKey);
+        } else if (event.repeatCount == 0 && _heldMenus.add(holdKey)) {
+          _menus.add(VrHardwareMenuAction.quickMenu);
+        }
+        return;
+      } else if (event.hand == VrControllerHand.left && event.keyCode == 109) {
+        final holdKey = (devId, VrHardwareMenuAction.settings);
+        if (!event.pressed) {
+          _heldMenus.remove(holdKey);
+        } else if (event.repeatCount == 0 && _heldMenus.add(holdKey)) {
+          _menus.add(VrHardwareMenuAction.settings);
         }
         return;
       }

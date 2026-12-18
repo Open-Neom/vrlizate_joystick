@@ -61,7 +61,7 @@ enum VrKs31Action {
   passthroughToggle('passthrough', 'Cortina Passthrough MR (SL Izq)'),
   openMenu('menu', 'Menú Principal / Biblioteca VRlizate (+)'),
   openSettings('settings', 'Ajustes / HUD (−)'),
-  voiceAssistant('mic', 'Micrófono / Asistente IA (O)'),
+  voiceAssistant('mic', 'Hablar con Itzli IA (Mantén o pulsa ZL / O)'),
   sprintTurbo('sprint', 'Sprint / Turbo (L3)'),
   recenterView('recenter', 'Recentrar Vista y Dual-IMU (R3)'),
   calibrateSpan('calibrate_span', 'Calibrar Separación de Mandos (L3 + R3)'),
@@ -159,8 +159,8 @@ abstract final class VrKs31StandardSpec {
     VrKs31ButtonSpec(
       button: VrKs31Button.zl,
       androidKeyCode: 104,
-      action: VrKs31Action.gripLeft,
-      summaryEs: 'Agarre mano izquierda / Freno',
+      action: VrKs31Action.voiceAssistant,
+      summaryEs: 'Mantener o pulsar = Micrófono Itzli IA (acciones y preguntas)',
     ),
     VrKs31ButtonSpec(
       button: VrKs31Button.slLeft,

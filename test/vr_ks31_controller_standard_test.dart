@@ -358,7 +358,7 @@ void main() {
       expect(mapper.lastKs31Button, VrKs31Button.srLeft);
       expect(semanticActions.last, ('nav_forward', true));
 
-      // Right SL (104, bottom rail!) -> grip_right; Left ZL (104) -> grip_left
+      // Right SL (104, bottom rail!) -> grip_right; Left ZL (104) -> voiceAssistant ('mic')
       press(VrControllerHand.right, 104);
       expect(mapper.lastKs31Button, VrKs31Button.slRight);
       expect(mapper.isRightGripHeld, isTrue);
@@ -366,8 +366,9 @@ void main() {
 
       press(VrControllerHand.left, 104);
       expect(mapper.lastKs31Button, VrKs31Button.zl);
+      expect(mapper.lastKs31Action, VrKs31Action.voiceAssistant);
       expect(mapper.isLeftGripHeld, isTrue);
-      expect(semanticActions.last, ('grip_left', true));
+      expect(semanticActions.last, ('mic', true));
 
       // D-Pad Left (21) & Right (22) -> nav_back / nav_forward
       press(VrControllerHand.left, 21);
@@ -802,6 +803,133 @@ void main() {
       expect(mapper.isPointerActive, isTrue);
       expect(mapper.laserX, 0.0);
       expect(mapper.laserY, 0.0);
+    });
+
+    test('VrHardwareControllerChannel routes KS31-04 ZL/O to Itzli voice, + to quickMenu, and - to settings', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final channel = VrHardwareControllerChannel.instance;
+      final actions = <VrHardwareMenuAction>[];
+      final rawKeys = <int?>[];
+      final menuSub = channel.menuActions.listen(actions.add);
+      final rawSub = channel.events.listen((e) {
+        if (e.kind == VrRawHardwareEventKind.key) rawKeys.add(e.keyCode);
+      });
+      addTearDown(() async {
+        await menuSub.cancel();
+        await rawSub.cancel();
+      });
+
+      // Left ZL (104) down + repeat + up -> single voiceStart + single voiceStop,
+      // and key event still flows to mapper for telemetry/L2 compatibility.
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 104,
+          pressed: true,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 104,
+          pressed: true,
+          repeatCount: 1,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 104,
+          pressed: false,
+        ),
+      );
+
+      // Left Capture O (110) secondary mic trigger
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 110,
+          pressed: true,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 110,
+          pressed: false,
+        ),
+      );
+
+      // Right + (108) -> quickMenu; Left - (109) -> settings
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 42,
+          hand: VrControllerHand.right,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          keyCode: 108,
+          pressed: true,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 42,
+          hand: VrControllerHand.right,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          keyCode: 108,
+          pressed: false,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 109,
+          pressed: true,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 109,
+          pressed: false,
+        ),
+      );
+
+      await Future<void>.delayed(Duration.zero);
+      expect(actions, <VrHardwareMenuAction>[
+        VrHardwareMenuAction.voiceStart,
+        VrHardwareMenuAction.voiceStop,
+        VrHardwareMenuAction.voiceStart,
+        VrHardwareMenuAction.voiceStop,
+        VrHardwareMenuAction.quickMenu,
+        VrHardwareMenuAction.settings,
+      ]);
+      // ZL and O still reach raw listeners; + and - are consumed cleanly as menu shortcuts.
+      expect(rawKeys, containsAll(<int>[104, 110]));
+      expect(rawKeys, isNot(contains(108)));
+      expect(rawKeys, isNot(contains(109)));
     });
   });
 }

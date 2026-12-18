@@ -631,7 +631,7 @@ class VrMiniControllerMapper {
         _brake = pressed ? 1.0 : 0.0;
         driver?.updateTrigger(VrGamepadButton.l2, pressed ? 1.0 : 0.0);
         driver?.updateSemanticAction(
-          VrKs31Action.gripLeft.semanticId,
+          VrKs31Action.voiceAssistant.semanticId,
           pressed,
         );
       case VrKs31Button.slLeft:
@@ -750,6 +750,9 @@ class VrMiniControllerMapper {
       VrKs31Action.laserHold => _laserLatched
           ? 'Láser 3D FIJADO (2×ZR)'
           : (_laserHeld ? 'Láser 3D ACTIVO (ZR)' : 'Láser 3D OFF'),
+      VrKs31Action.voiceAssistant => pressed
+          ? '🎙️ Itzli IA escuchando (ZL)'
+          : '🎙️ Itzli IA procesando…',
       VrKs31Action.calibrateSpan =>
         'Separación calibrada (${(dualHandFusion.calibratedRestingSpanMeters * 100).toStringAsFixed(0)} cm)',
       _ => _lastKs31Action!.labelEs,
