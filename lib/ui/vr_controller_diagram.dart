@@ -80,8 +80,8 @@ class VrControllerDiagram extends StatelessWidget {
                 '${english ? "Triggers" : "Gatillos"} A, B.'
           : splitJoyCon
           ? (english
-                ? 'Split Joy-Con (L) and Joy-Con (R) VR controllers'
-                : 'Mandos divididos Joy-Con (L) y Joy-Con (R) estilo Switch')
+                ? 'Split LinYuvo KS31-04 (L) and (R) VR controllers'
+                : 'Mandos divididos LinYuvo KS31-04 (Izq + Der)')
           : (english ? 'Gamepad' : 'Mando'),
       value: pressed.join(', '),
       child: AspectRatio(
@@ -605,7 +605,7 @@ class _Diagram extends CustomPainter {
     _drawJoyConStatusBadge(
       c,
       const Offset(78, 250),
-      leftImuActive ? 'JOY-CON (L) · 6E' : 'JOY-CON (L)',
+      leftImuActive ? 'KS31-04 (L) · 6E' : 'KS31-04 (L)',
       leftConnected,
       imuActive: leftImuActive,
       hasAccel: leftHasAccel,
@@ -614,7 +614,7 @@ class _Diagram extends CustomPainter {
     _drawJoyConStatusBadge(
       c,
       const Offset(252, 250),
-      rightImuActive ? 'JOY-CON (R) · 6E' : 'JOY-CON (R)',
+      rightImuActive ? 'KS31-04 (R) · 6E' : 'KS31-04 (R)',
       rightConnected,
       imuActive: rightImuActive,
       hasAccel: rightHasAccel,
@@ -697,7 +697,7 @@ class _Diagram extends CustomPainter {
     _text(
       c,
       const Offset(165, 36),
-      laserActive ? (english ? 'LASER ON' : 'LÁSER ON') : '3D LÁSER',
+      laserActive ? (english ? 'LASER ON' : 'LÁSER ON') : 'KS31-04 3D',
       8.0,
       laserActive ? const Color(0xff7efcff) : _legends,
       spacing: 0.45,

@@ -61,10 +61,10 @@ enum VrVerifiedControllerTier {
 enum VrVerifiedControllerProfile {
   linyuvoKs31(
     id: 'linyuvo_ks31',
-    brand: 'VRlizate',
-    modelCode: 'KS31',
-    referenceHardwareName: 'LinYuvo KS31',
-    displayName: 'VRlizate Dual-Hand',
+    brand: 'LinYuvo',
+    modelCode: 'KS31-04',
+    referenceHardwareName: 'LinYuvo KS31-04',
+    displayName: 'LinYuvo KS31-04',
     tier: VrVerifiedControllerTier.standard,
     isSplitDualHand: true,
     hasHallEffectSticks: true,
@@ -75,9 +75,9 @@ enum VrVerifiedControllerProfile {
     batteryMahPerSide: 400,
     recommendedForFaro3d: true,
     summaryEs:
-        'VRlizate Inicial · 2 manos delgadas · Sticks Hall Effect · Giroscopio 6 ejes · USB-C',
+        'LinYuvo KS31-04 · 2 manos Dual-Hand · Sticks Hall Effect · Giroscopio 6 ejes · USB-C',
     pairingHintEs:
-        'Empareja ambas mitades (Izq + Der) por Bluetooth; VRlizate las fusiona automáticamente.',
+        'Empareja ambas mitades LinYuvo KS31-04 (Izq + Der) por Bluetooth; VRlizate las fusiona automáticamente.',
   ),
   linyuvoKs42(
     id: 'linyuvo_ks42',
@@ -235,5 +235,5 @@ enum VrVerifiedControllerProfile {
   static final RegExp _ks53Pattern = RegExp(r'\bks[-_ ]?53\b');
   static final RegExp _ks52Pattern = RegExp(r'\bks[-_ ]?52\b');
   static final RegExp _ks42Pattern = RegExp(r'\bks[-_ ]?42\b');
-  static final RegExp _ks31Pattern = RegExp(r'\bks[-_ ]?31\b');
+  static final RegExp _ks31Pattern = RegExp(r'\bks[-_ ]?31(?:[-_ ]?04)?\b');
 }

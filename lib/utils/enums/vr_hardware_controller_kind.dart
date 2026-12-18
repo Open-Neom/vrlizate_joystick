@@ -38,19 +38,18 @@ enum VrHardwareControllerKind {
   /// Switch Pro, or verified PS5-style clones exposing Android InputDevice gyro).
   dualStickGyro(
     id: 'dual_stick_gyro',
-    label: 'Gamepad Pro con Giroscopio (PS4 / PS5 / Switch)',
+    label: 'Gamepad Pro con Giroscopio (6-Ejes)',
     shortLabel: 'Pro + Giroscopio',
     capabilitiesSummary:
         '2 sticks · Apuntador láser 3DoF por giroscopio · D-Pad · Gatillos Hall',
   ),
 
   /// Two independent left & right Bluetooth controllers held one in each hand
-  /// for standing VR + PC «Estación Faro» 3D-VR (VRlizate Dual-Hand / OEM
-  /// reference KS31, KS42, KS52, KS53, Switch Joy-Con L+R).
+  /// for standing VR + PC «Estación Faro» 3D-VR (LinYuvo KS31-04 / KS42 / KS52 / KS53).
   dualHandSplitGyro(
     id: 'dual_hand_split_gyro',
-    label: 'Mandos 2 Manos VRlizate (Izq + Der)',
-    shortLabel: '2 Manos VR',
+    label: 'Mandos Dual-Hand LinYuvo KS31-04 (Izq + Der)',
+    shortLabel: 'KS31-04 Dual-Hand',
     capabilitiesSummary:
         'Mano Izq.: caminar + L/ZL · Mano Der.: mirar 360°, láser 3DoF y A/B/X/Y · Listo para 3D Faro',
   ),
@@ -168,6 +167,21 @@ class VrDetectedHardwareController {
       name != null &&
       _vrParkName.hasMatch(name.trim());
 
+  /// Sanitizes raw Android kernel HID device names so third-party console
+  /// trademarks never appear in user-facing UI labels.
+  static String? sanitizeUserFacingName(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    final lower = trimmed.toLowerCase();
+    if (lower.contains('nintendo') ||
+        lower.contains('switch') ||
+        lower.contains('joy-con') ||
+        lower.contains('joycon')) {
+      return 'LinYuvo KS31-04';
+    }
+    return trimmed;
+  }
+
   /// Concise display name preferring verified model metadata when present.
   String get displayLabel {
     if (verifiedProfile != null) {
@@ -178,10 +192,11 @@ class VrDetectedHardwareController {
       if (rightHandConnected) return '${verifiedProfile!.displayName} (Mano Der.)';
       return verifiedProfile!.displayName;
     }
+    final cleanName = sanitizeUserFacingName(name);
     if (isSplitPair && leftHandConnected && rightHandConnected) {
-      return '${name ?? 'Mandos 2 Manos'} (Izq + Der)';
+      return '${cleanName ?? 'LinYuvo KS31-04'} (Izq + Der)';
     }
-    return name ?? kind.shortLabel;
+    return cleanName ?? kind.shortLabel;
   }
 
   /// Classifies a physical controller from measured Android/HID capabilities,
