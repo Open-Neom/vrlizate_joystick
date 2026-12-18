@@ -21,63 +21,63 @@ enum VrHapticHand {
 /// Meta Quest Touch Plus tactile grammar, mapped cleanly to LinYuvo KS31-04
 /// dual independent motors and Two Devices fallback).
 enum VrHapticPattern {
-  /// Ultra-subtle tick when the 3D laser ray hovers over an interactive UI card or portal.
+  /// Crisp subtle tick when the 3D laser ray hovers over an interactive UI card or portal.
   hoverTick(
-    durationMs: 12,
-    amplitude: 55,
+    durationMs: 18,
+    amplitude: 85,
     defaultHand: VrHapticHand.right,
   ),
 
   /// Crisp tactile click when confirming/firing (`R` or `A`).
   uiConfirm(
-    durationMs: 24,
-    amplitude: 135,
+    durationMs: 30,
+    amplitude: 165,
     defaultHand: VrHapticHand.right,
   ),
 
   /// Clean mechanical click when toggling or latching the 3D laser (`ZR`).
   laserToggle(
-    durationMs: 18,
-    amplitude: 95,
+    durationMs: 26,
+    amplitude: 130,
     defaultHand: VrHapticHand.right,
   ),
 
   /// Soft rising double-pulse on the left controller confirming Itzli IA is listening.
   voiceReady(
-    durationMs: 40,
-    amplitude: 110,
-    timings: <int>[0, 18, 45, 22],
-    amplitudes: <int>[0, 85, 0, 130],
+    durationMs: 48,
+    amplitude: 145,
+    timings: <int>[0, 24, 42, 32],
+    amplitudes: <int>[0, 115, 0, 175],
     defaultHand: VrHapticHand.left,
   ),
 
   /// Balanced dual-hand pulse when opening/closing Menú VRlizate (`+`) or Ajustes (`−`).
   menuToggle(
-    durationMs: 16,
-    amplitude: 90,
+    durationMs: 24,
+    amplitude: 120,
     defaultHand: VrHapticHand.both,
   ),
 
   /// Solid tactile grab impulse (`SL Der` / `L` / `ZL` grip).
   grab(
-    durationMs: 34,
-    amplitude: 165,
+    durationMs: 44,
+    amplitude: 190,
     defaultHand: VrHapticHand.right,
   ),
 
   /// Crisp melee swing / light shot / sword parry pulse.
   impactLight(
-    durationMs: 48,
-    amplitude: 195,
+    durationMs: 58,
+    amplitude: 215,
     defaultHand: VrHapticHand.right,
   ),
 
   /// Heavy hit / collision / boss impact rumble across both hands.
   impactHeavy(
-    durationMs: 125,
+    durationMs: 140,
     amplitude: 255,
-    timings: <int>[0, 65, 28, 55],
-    amplitudes: <int>[0, 255, 0, 190],
+    timings: <int>[0, 75, 26, 62],
+    amplitudes: <int>[0, 255, 0, 210],
     defaultHand: VrHapticHand.both,
   );
 

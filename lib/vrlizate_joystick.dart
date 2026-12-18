@@ -39,6 +39,7 @@ export 'domain/services/vr_inertial_trackball_controller.dart';
 export 'domain/services/vr_joystick_camera_vision_service.dart';
 export 'domain/services/vr_joystick_touch_intent_arbiter.dart';
 export 'domain/services/vr_ks31_gesture_detector.dart';
+export 'domain/services/vr_ks31_haptics.dart';
 export 'domain/services/vr_laser_steady_dwell_controller.dart';
 export 'domain/services/vr_local_network_address.dart';
 export 'domain/services/vr_mini_controller_mapper.dart';

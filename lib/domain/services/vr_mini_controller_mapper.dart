@@ -1080,16 +1080,22 @@ class VrMiniControllerMapper {
         spatial: spatial,
         twoHandScaleArmed: _leftGripHeld && _rightGripHeld,
       );
-      if (_detected.hasVibrator) {
+      for (final g in firedGestures) {
+        _settings.reportGesture(g);
+      }
+      if (_detected.hasVibrator || _detected.isSplitPair) {
         for (final g in firedGestures) {
           if (g.type == VrKs31GestureType.swing ||
               g.type == VrKs31GestureType.shake) {
+            final dur = (38 + (g.intensity.clamp(0.0, 1.0) * 32)).round();
+            final amp = (145 + (g.intensity.clamp(0.0, 1.0) * 85)).round();
             unawaited(
-              VrHardwareControllerChannel.instance.vibrate(
-                VrHapticPattern.impactLight,
+              VrHardwareControllerChannel.instance.vibrateCustom(
                 hand: g.hand == VrControllerHand.left
                     ? VrHapticHand.left
                     : VrHapticHand.right,
+                durationMs: dur,
+                amplitude: amp,
               ),
             );
           } else if (g.type == VrKs31GestureType.wristWatchPeek && g.active) {

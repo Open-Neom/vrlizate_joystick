@@ -8,6 +8,7 @@ import '../../utils/enums/vr_hardware_controller_kind.dart';
 import '../../utils/enums/vr_mini_controller_mode.dart';
 import '../models/vr_ks31_controller_standard.dart';
 import '../models/vr_mini_controller_config.dart';
+import 'vr_ks31_gesture_detector.dart';
 
 /// Shared persisted configuration, auto-detected hardware capabilities, and
 /// live diagnostic telemetry for external Bluetooth/USB VR controllers.
@@ -37,6 +38,21 @@ class VrMiniControllerSettings extends ValueNotifier<VrMiniControllerConfig> {
   /// verified split pairs (official LinYuvo KS31 Dual-Hand Standard).
   final ValueNotifier<VrDualHandSpatialState> dualHandState =
       ValueNotifier<VrDualHandSpatialState>(VrDualHandSpatialState());
+
+  final StreamController<VrKs31GestureEvent> _gestureEvents =
+      StreamController<VrKs31GestureEvent>.broadcast();
+
+  /// Global broadcast stream of high-level 6-axis Dual-IMU gestures (`swing`,
+  /// `shake`, `raiseGuard`, `wristWatchPeek`, `twoHandScale`) emitted by the
+  /// active LinYuvo KS31-04 split pair so every VR experience can react to
+  /// physical sword slashes, punches, shield guards, throws, and wrist peeks.
+  Stream<VrKs31GestureEvent> get gestures => _gestureEvents.stream;
+
+  /// Latest active `wristWatchPeek` state on the left KS31-04 controller.
+  final ValueNotifier<bool> wristWatchPeekActive = ValueNotifier<bool>(false);
+
+  /// Latest active `raiseGuard` state on the left KS31-04 controller.
+  final ValueNotifier<bool> raiseGuardActive = ValueNotifier<bool>(false);
 
   /// Loads persisted configuration once; safe to call multiple times.
   Future<void> restore() async {
@@ -129,6 +145,20 @@ class VrMiniControllerSettings extends ValueNotifier<VrMiniControllerConfig> {
     dualHandState.value = state;
   }
 
+  /// Publishes a live Dual-IMU motion gesture to all subscribed VR experiences.
+  void reportGesture(VrKs31GestureEvent event) {
+    if (event.type == VrKs31GestureType.wristWatchPeek &&
+        wristWatchPeekActive.value != event.active) {
+      wristWatchPeekActive.value = event.active;
+    } else if (event.type == VrKs31GestureType.raiseGuard &&
+        raiseGuardActive.value != event.active) {
+      raiseGuardActive.value = event.active;
+    }
+    if (!_gestureEvents.isClosed) {
+      _gestureEvents.add(event);
+    }
+  }
+
   @visibleForTesting
   void resetForTesting([
     VrMiniControllerConfig config = const VrMiniControllerConfig(),
@@ -138,5 +168,7 @@ class VrMiniControllerSettings extends ValueNotifier<VrMiniControllerConfig> {
     detectedController.value = const VrDetectedHardwareController();
     liveTelemetry.value = const VrMiniControllerTelemetrySnapshot();
     dualHandState.value = VrDualHandSpatialState();
+    wristWatchPeekActive.value = false;
+    raiseGuardActive.value = false;
   }
 }
