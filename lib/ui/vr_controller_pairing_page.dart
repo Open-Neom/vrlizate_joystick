@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:sint/sint.dart';
 import 'package:vrlizate/vrlizate.dart';
 
 import '../domain/models/vr_controller_connection_target.dart';
@@ -286,9 +287,7 @@ class _VrControllerPairingPageState extends State<VrControllerPairingPage>
     }
     if (_disposed || !mounted || _navigated) return;
     _navigated = true;
-    await Navigator.of(context).pushReplacement<void, void>(
-      MaterialPageRoute(builder: (_) => page),
-    );
+    await Sint.off<void>(() => page);
   }
 
   Future<void> _acceptCode(String raw, {bool fromCamera = false}) async {
@@ -344,20 +343,19 @@ class _VrControllerPairingPageState extends State<VrControllerPairingPage>
       return;
     }
     _navigated = true;
-    Navigator.of(context).pushReplacement<void, void>(
-      MaterialPageRoute(
-        builder: (context) =>
-            widget.controllerBuilder?.call(context, invitation) ??
-            PhoneControllerPage(
-              initialMode: RemoteControllerMode.joystick,
-              targetHost: invitation.host,
-              targetPort: invitation.port,
-              sessionToken: invitation.sessionToken,
-              transportType: invitation.transportType,
-              isChildRole: true,
-              autoConnect: true,
-            ),
-      ),
+    final currentContext = context;
+    Sint.off<void>(
+      () =>
+          widget.controllerBuilder?.call(currentContext, invitation) ??
+          PhoneControllerPage(
+            initialMode: RemoteControllerMode.joystick,
+            targetHost: invitation.host,
+            targetPort: invitation.port,
+            sessionToken: invitation.sessionToken,
+            transportType: invitation.transportType,
+            isChildRole: true,
+            autoConnect: true,
+          ),
     );
   }
 

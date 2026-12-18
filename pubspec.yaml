@@ -12,12 +12,15 @@ topics:
   - controller
 
 environment:
-  sdk: ^3.10.0
-  flutter: ">=3.44.0"
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
 
 dependencies:
   flutter:
     sdk: flutter
+  sint: ^2.4.0
+  vrlizate_commons: ^1.0.0
+  vrlizate_core: ^1.0.0
   vrlizate: ^1.13.0
   vrlizate_cast: ^1.0.0
   vrlizate_search: ^1.0.0

@@ -1,3 +1,6 @@
+import 'package:sint/sint.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart';
+
 abstract final class VrJoystickTranslationConstants {
   static const String laserPostureInstruction =
       'Horizontal y erguido al costado: pantalla hacia el cuerpo, cámara hacia afuera';
@@ -452,4 +455,56 @@ abstract final class VrJoystickTranslationConstants {
   static const String rightLookModeFlickLabel = 'Flick 360°';
   static const String rightLookModeTrackballLabel = 'Trackball';
   static const String autoWalkLockedBadgeLabel = '🔒 AUTO-SPRINT ACTIVO';
+
+  static const Map<String, String> esTranslations = <String, String>{
+    laserPostureInstruction: laserPostureInstruction,
+    laserPosturePausedBadge: laserPosturePausedBadge,
+    errorPastePairingLink: errorPastePairingLink,
+    spatialHudButtonLabel: spatialHudButtonLabel,
+    settingsBreakthroughTitle: settingsBreakthroughTitle,
+    settingsSpatialHudTitle: settingsSpatialHudTitle,
+    childRoleSyncingBannerTitle: childRoleSyncingBannerTitle,
+    settingsDynamicOriginTitle: settingsDynamicOriginTitle,
+    settingsCardinalDetentsTitle: settingsCardinalDetentsTitle,
+    settingsAutoWalkLockTitle: settingsAutoWalkLockTitle,
+    settingsRightLookModeTitle: settingsRightLookModeTitle,
+    rightLookModeSmoothLabel: rightLookModeSmoothLabel,
+    rightLookModeSnapLabel: rightLookModeSnapLabel,
+    rightLookModeFlickLabel: rightLookModeFlickLabel,
+    rightLookModeTrackballLabel: rightLookModeTrackballLabel,
+    autoWalkLockedBadgeLabel: autoWalkLockedBadgeLabel,
+  };
+
+  static const Map<String, String> enTranslations = <String, String>{
+    laserPostureInstruction:
+        'Horizontal and upright at your side: screen facing your body, camera outward',
+    laserPosturePausedBadge: 'LASER PAUSED',
+    errorPastePairingLink: 'Paste the visor pairing link.',
+    spatialHudButtonLabel: '3 CAM',
+    settingsBreakthroughTitle: 'Breakthrough / Passthrough Curtain (0% → 100%)',
+    settingsSpatialHudTitle: 'Show 3-Camera & Telemetry HUD in Visor',
+    childRoleSyncingBannerTitle: 'SYNCING WITH VR VISOR · OPENING 3D HOME…',
+    settingsDynamicOriginTitle: 'Floating touch origin (blind visor use)',
+    settingsCardinalDetentsTitle: 'Haptic detents on axes & rings (50% / 92%)',
+    settingsAutoWalkLockTitle: 'Double-tap auto-walk / sprint (L3)',
+    settingsRightLookModeTitle: 'TURN STYLE (RIGHT STICK)',
+    rightLookModeSmoothLabel: 'Smooth 2-Axis',
+    rightLookModeSnapLabel: 'Snap 30°',
+    rightLookModeFlickLabel: 'Flick 360°',
+    rightLookModeTrackballLabel: 'Trackball',
+    autoWalkLockedBadgeLabel: '🔒 AUTO-SPRINT ACTIVE',
+  };
+
+  static void registerTranslations() {
+    VrTranslationRegistry.registerModule(
+      moduleId: 'vrlizate_joystick',
+      es: esTranslations,
+      en: enTranslations,
+    );
+  }
+
+  static String localized(String key) {
+    registerTranslations();
+    return key.tr;
+  }
 }

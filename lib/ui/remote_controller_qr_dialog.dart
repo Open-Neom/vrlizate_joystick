@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:sint/sint.dart';
 import 'package:vrlizate/vrlizate.dart';
 
 import '../domain/services/vr_remote_controller_service.dart';
@@ -47,7 +48,8 @@ class RemoteControllerQrDialog extends StatefulWidget {
     required VrRemoteControllerService service,
     bool closeOnConnected = true,
   }) {
-    final navigator = Navigator.of(context);
+    final navigator = Sint.resolveNavigator();
+    if (navigator == null) return Future<bool>.value(false);
     late final MaterialPageRoute<bool> route;
     var completed = false;
     void complete(bool connected) {

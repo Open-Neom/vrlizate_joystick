@@ -5,6 +5,9 @@ import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:sint/sint.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart'
+    show VrDependencyBinder;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -469,6 +472,8 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
   @override
   void initState() {
     super.initState();
+    VrDependencyBinder.ensureNavigationRegistered();
+    VrJoystickTranslationConstants.registerTranslations();
     WidgetsBinding.instance.addObserver(this);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _isForeground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
@@ -1948,7 +1953,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                         key: const ValueKey(
                           VrJoystickConstants.keyCastUseOffer,
                         ),
-                        onPressed: () => Navigator.of(ctx).pop(_castOffer),
+                        onPressed: () => Sint.pop(_castOffer),
                         icon: const Icon(Icons.cast_connected),
                         label: const Text(
                           VrJoystickTranslationConstants.castViewLinkedVisor,
@@ -1978,7 +1983,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
+                onPressed: () => Sint.pop(),
                 child: const Text(VrJoystickTranslationConstants.castCancel),
               ),
               TextButton(
@@ -1991,7 +1996,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                     );
                     return;
                   }
-                  Navigator.of(ctx).pop(session.viewerUri);
+                  Sint.pop(session.viewerUri);
                 },
                 child: const Text(VrJoystickTranslationConstants.castViewLink),
               ),
@@ -2059,7 +2064,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
               label: const Text(VrJoystickTranslationConstants.castCopyLink),
             ),
             TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
+              onPressed: () => Sint.pop(),
               child: const Text(
                 VrJoystickTranslationConstants.castBackToController,
               ),
@@ -2910,7 +2915,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                           VrJoystickConstants.keySettingsCastPreview,
                         ),
                         onPressed: () {
-                          Navigator.of(ctx).pop();
+                          Sint.pop();
                           WidgetsBinding.instance.addPostFrameCallback((_) {
                             if (mounted) _openCast();
                           });
@@ -2948,7 +2953,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                               Icons.close_rounded,
                               color: Colors.white70,
                             ),
-                            onPressed: () => Navigator.of(ctx).pop(),
+                            onPressed: () => Sint.pop(),
                           ),
                         ],
                       ),
@@ -3002,7 +3007,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                         onTap: () {
                           _selectMode(RemoteControllerMode.laser);
                           setModalState(() {});
-                          Navigator.of(ctx).pop();
+                          Sint.pop();
                         },
                       ),
                       const SizedBox(height: 8),
@@ -3016,7 +3021,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                         onTap: () {
                           _selectMode(RemoteControllerMode.driving);
                           setModalState(() {});
-                          Navigator.of(ctx).pop();
+                          Sint.pop();
                         },
                       ),
                       const SizedBox(height: 12),
@@ -3157,7 +3162,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                                       _isConnecting || !_hasConnectionTarget
                                       ? null
                                       : () {
-                                          Navigator.of(ctx).pop();
+                                          Sint.pop();
                                           _connect();
                                         },
                                   style: ElevatedButton.styleFrom(
@@ -3874,7 +3879,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                       OutlinedButton.icon(
                         onPressed: () {
                           _recenterController();
-                          Navigator.of(ctx).pop();
+                          Sint.pop();
                         },
                         icon: const Icon(
                           Icons.filter_center_focus_rounded,
@@ -4128,15 +4133,13 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       (_) => _sendPublicTrackingMarker(),
     );
     try {
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => VrPublicTrackingMarkerPage(
-            initialConfiguration: _trackingMarkerConfiguration,
-            onConfiguration: (configuration) {
-              _trackingMarkerConfiguration = configuration;
-              _sendPublicTrackingMarker();
-            },
-          ),
+      await Sint.to<void>(
+        () => VrPublicTrackingMarkerPage(
+          initialConfiguration: _trackingMarkerConfiguration,
+          onConfiguration: (configuration) {
+            _trackingMarkerConfiguration = configuration;
+            _sendPublicTrackingMarker();
+          },
         ),
       );
     } finally {
@@ -4699,7 +4702,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                     padding: EdgeInsets.zero,
                     constraints: BoxConstraints.tightFor(width: target),
                     icon: const Icon(Icons.arrow_back, color: Colors.white70),
-                    onPressed: () => Navigator.of(context).maybePop(),
+                    onPressed: () => Sint.maybePop(),
                   ),
                   Expanded(
                     child: FittedBox(
@@ -6248,7 +6251,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                     size: 18,
                     color: Colors.white70,
                   ),
-                  onPressed: () => Navigator.of(context).maybePop(),
+                  onPressed: () => Sint.maybePop(),
                 ),
                 const Expanded(
                   child: FittedBox(

@@ -23,6 +23,7 @@ import 'vr_body_pose_gate.dart';
 import 'vr_camera_analysis_budget.dart';
 import 'vr_vision_inference_budget.dart';
 import 'vr_vision_inference_client.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrSintReactiveMixin;
 
 export 'vr_body_pose_gate.dart' show VrBodyLandmark;
 
@@ -30,7 +31,7 @@ export 'vr_body_pose_gate.dart' show VrBodyLandmark;
 /// headset camera. Rear/front cameras are multiplexed, never claimed concurrent.
 /// Acoustic ranging is optional and requires a real native implementation.
 class VrJoystickCameraVisionService extends ChangeNotifier
-    with WidgetsBindingObserver {
+    with VrSintReactiveMixin, WidgetsBindingObserver {
   VrJoystickCameraVisionService({
     @visibleForTesting int Function()? monotonicMicroseconds,
     @visibleForTesting VrVisionInferenceClient? inferenceClient,

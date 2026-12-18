@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:sint/sint.dart';
 import 'package:vrlizate_cast/vrlizate_cast.dart';
 
 import '../domain/services/vr_remote_controller_service.dart';
@@ -403,7 +404,7 @@ class _CastSettingsState extends State<_CastSettings> {
         ),
         actions: [
           TextButton(
-            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            onPressed: _busy ? null : () => Sint.pop(),
             child: const Text('Listo'),
           ),
         ],
