@@ -1,21 +1,39 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-/// The face of a VR-PARK carries physical letters different from its input
-/// profile. Keep the markings on the buttons and the logical names outside.
+/// Visualizes the active hardware controller in real time during calibration
+/// and diagnostics:
+/// - [park]: 1-handed VR-PARK wand (`FRENTE` + `GATILLOS`).
+/// - [splitJoyCon]: **Two separate Nintendo Switch / LinYuvo KS31 split
+///   Joy-Cons** (`Joy-Con (L)` + `Joy-Con (R)`) with glowing RGB analog rings,
+///   Switch ABXY (`X` top, `A` right, `B` bottom, `Y` left), `ZL`/`L`/`ZR`/`R`,
+///   inner rail `SL`/`SR` + 4 blue status LEDs, live inter-controller VR
+///   distance gauge, subtle IMU tilt, and active VR laser indicator.
+/// - Default: classic single-body gamepad (`_gamepad`).
 class VrControllerDiagram extends StatelessWidget {
   const VrControllerDiagram({
     super.key,
     required this.park,
     this.sharedTriggers = false,
+    this.splitJoyCon = false,
+    this.leftConnected = true,
+    this.rightConnected = true,
+    this.laserActive = false,
+    this.interControllerDistanceCm = 32.0,
+    this.leftRollRad = 0.0,
+    this.rightRollRad = 0.0,
     required this.dual,
     required this.pressed,
     required this.left,
     required this.right,
   });
 
-  final bool park, dual, sharedTriggers;
+  final bool park, dual, sharedTriggers, splitJoyCon;
+  final bool leftConnected, rightConnected, laserActive;
+  final double interControllerDistanceCm;
+  final double leftRollRad, rightRollRad;
   final Set<String> pressed;
   final Offset left, right;
 
@@ -41,6 +59,10 @@ class VrControllerDiagram extends StatelessWidget {
       label: park
           ? 'VR-PARK. @ Config, Apps. ${parkFace(sharedTriggers, pressed).entries.map((e) => '${e.key} ${e.value}').join(', ')}. '
                 '${english ? "Triggers" : "Gatillos"} A, B.'
+          : splitJoyCon
+          ? (english
+                ? 'Split Joy-Con (L) and Joy-Con (R) VR controllers'
+                : 'Mandos divididos Joy-Con (L) y Joy-Con (R) estilo Switch')
           : (english ? 'Gamepad' : 'Mando'),
       value: pressed.join(', '),
       child: AspectRatio(
@@ -50,6 +72,13 @@ class VrControllerDiagram extends StatelessWidget {
             painter: _Diagram(
               park,
               sharedTriggers,
+              splitJoyCon,
+              leftConnected,
+              rightConnected,
+              laserActive,
+              interControllerDistanceCm,
+              leftRollRad,
+              rightRollRad,
               dual,
               Set.unmodifiable(pressed),
               left,
@@ -67,6 +96,13 @@ class _Diagram extends CustomPainter {
   _Diagram(
     this.park,
     this.sharedTriggers,
+    this.splitJoyCon,
+    this.leftConnected,
+    this.rightConnected,
+    this.laserActive,
+    this.interControllerDistanceCm,
+    this.leftRollRad,
+    this.rightRollRad,
     this.dual,
     this.pressed,
     this.left,
@@ -74,7 +110,9 @@ class _Diagram extends CustomPainter {
     this.english,
   );
 
-  final bool park, dual, english, sharedTriggers;
+  final bool park, dual, english, sharedTriggers, splitJoyCon;
+  final bool leftConnected, rightConnected, laserActive;
+  final double interControllerDistanceCm, leftRollRad, rightRollRad;
   final Set<String> pressed;
   final Offset left, right;
 
@@ -141,6 +179,8 @@ class _Diagram extends CustomPainter {
     canvas.scale(scale);
     if (park) {
       _remote(canvas);
+    } else if (splitJoyCon) {
+      _splitJoyCons(canvas);
     } else {
       _gamepad(canvas);
     }
@@ -431,6 +471,578 @@ class _Diagram extends CustomPainter {
     return active;
   }
 
+  void _splitJoyCons(Canvas c) {
+    // 1. Center spatial VR bridge between the two physically independent Joy-Cons
+    _drawSplitBridge(c);
+
+    // 2. Left Joy-Con (L) — contoured Switch/KS31 left grip + straight inner rail
+    c.save();
+    if (!leftConnected) {
+      c.saveLayer(
+        const Rect.fromLTWH(0, 0, 165, 264),
+        Paint()..color = const Color(0x6bffffff),
+      );
+    }
+    final clampedLeftRoll = (leftRollRad.isFinite ? leftRollRad : 0.0).clamp(
+      -0.22,
+      0.22,
+    );
+    c.translate(80, 134);
+    c.rotate(clampedLeftRoll);
+    c.translate(-80, -134);
+    _drawLeftJoyCon(c);
+    if (!leftConnected) c.restore();
+    c.restore();
+
+    // 3. Right Joy-Con (R) — straight inner rail + contoured Switch/KS31 right grip
+    c.save();
+    if (!rightConnected) {
+      c.saveLayer(
+        const Rect.fromLTWH(165, 0, 165, 264),
+        Paint()..color = const Color(0x6bffffff),
+      );
+    }
+    final clampedRightRoll = (rightRollRad.isFinite ? rightRollRad : 0.0).clamp(
+      -0.22,
+      0.22,
+    );
+    c.translate(250, 134);
+    c.rotate(clampedRightRoll);
+    c.translate(-250, -134);
+    _drawRightJoyCon(c);
+    if (!rightConnected) c.restore();
+    c.restore();
+
+    // 4. Bottom status badges under each independent controller
+    _drawJoyConStatusBadge(
+      c,
+      const Offset(80, 250),
+      'JOY-CON (L)',
+      leftConnected,
+    );
+    _drawJoyConStatusBadge(
+      c,
+      const Offset(250, 250),
+      'JOY-CON (R)',
+      rightConnected,
+    );
+  }
+
+  void _drawSplitBridge(Canvas c) {
+    final both = leftConnected && rightConnected;
+    final beamColor = both ? const Color(0xaa51f0cc) : const Color(0x557c9ab9);
+
+    // Subtle wireless separation waves between the two handheld controllers
+    for (final dx in const [-16.0, 16.0]) {
+      final sign = dx < 0 ? -1.0 : 1.0;
+      c.drawArc(
+        Rect.fromCenter(center: Offset(165 + dx, 126), width: 16, height: 28),
+        sign < 0 ? -0.85 : math.pi - 0.85,
+        1.7,
+        false,
+        _line(beamColor, 1.3),
+      );
+    }
+
+    // Dashed separation axis
+    for (var x = 139.0; x <= 187.0; x += 6.0) {
+      c.drawLine(
+        Offset(x, 126),
+        Offset((x + 3.0).clamp(139.0, 191.0), 126),
+        _line(beamColor, 1.1),
+      );
+    }
+
+    // Distance pill (live optical / IMU inter-controller span)
+    final distLabel = '${interControllerDistanceCm.round()} cm';
+    final distRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: const Offset(165, 126), width: 46, height: 20),
+      const Radius.circular(10),
+    );
+    c.drawRRect(distRect, Paint()..color = const Color(0xff0d1c2e));
+    c.drawRRect(distRect, _line(both ? _mint : _rim, 1.0));
+    _text(c, const Offset(165, 126), distLabel, 9.5, both ? _mint : _legends);
+
+    // Top indicator: Split Dual-Hand VR label or Active VR Laser indicator
+    final laserRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: const Offset(165, 62), width: 56, height: 20),
+      const Radius.circular(10),
+    );
+    if (laserActive) {
+      c.drawRRect(
+        laserRect,
+        Paint()
+          ..color = const Color(0x6600e5ff)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+      );
+    }
+    c.drawRRect(
+      laserRect,
+      Paint()
+        ..color = laserActive
+            ? const Color(0xff0a3c4a)
+            : const Color(0xff111f31),
+    );
+    c.drawRRect(
+      laserRect,
+      _line(laserActive ? const Color(0xff38f6ff) : const Color(0xff364c64), 1),
+    );
+    _text(
+      c,
+      const Offset(165, 62),
+      laserActive ? (english ? 'LASER ON' : 'LÁSER ON') : 'KS31 VR',
+      8.5,
+      laserActive ? const Color(0xff7efcff) : _legends,
+      spacing: 0.5,
+    );
+
+    // Subtle hint showing both halves work independently
+    _text(
+      c,
+      const Offset(165, 196),
+      english ? 'SPLIT\nDUAL-HAND' : '2 MANDOS\nINDEP.',
+      7.5,
+      const Color(0xff6b84a0),
+      spacing: 0.6,
+    );
+  }
+
+  void _drawLeftJoyCon(Canvas c) {
+    // 1. Top outer ZL trigger & inner L curved bumper
+    _joyConShoulder(
+      c,
+      const Rect.fromLTWH(42, 16, 40, 16),
+      'ZL',
+      pressed.contains('ZL') || pressed.contains('L2'),
+      roundLeft: true,
+    );
+    _joyConShoulder(
+      c,
+      const Rect.fromLTWH(58, 34, 58, 13),
+      'L',
+      pressed.contains('L'),
+      roundLeft: true,
+    );
+
+    // 2. Inner right slide rail (straight edge like Switch Joy-Con L)
+    final railRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(121, 52, 8, 164),
+      const Radius.circular(3),
+    );
+    c.drawRRect(railRect, Paint()..color = const Color(0xff0b1320));
+    c.drawRRect(railRect, _line(const Color(0xff3a506b), 0.9));
+
+    // Inner rail SL & SR tactile tabs + 4 blue status LEDs (matches KS31 photo!)
+    _railButton(c, const Offset(127, 78), 'SL', pressed.contains('SL (Izq)'));
+    _railLeds(c, 126, leftConnected);
+    _railButton(c, const Offset(127, 174), 'SR', pressed.contains('SR (Izq)'));
+
+    // 3. Ergonomic Joy-Con (L) contoured shell (straight right rail, curved left grip)
+    final outline = Path()
+      ..moveTo(122, 46)
+      ..lineTo(69, 46)
+      ..cubicTo(45, 46, 35, 65, 33, 94)
+      ..cubicTo(30, 136, 29, 178, 37, 212)
+      ..cubicTo(42, 231, 57, 236, 73, 229)
+      ..cubicTo(88, 222, 102, 217, 122, 217)
+      ..close();
+    _shell(c, outline);
+
+    // Subtle matte-grip seam accent on left palm contour
+    c.drawPath(
+      Path()
+        ..moveTo(41, 162)
+        ..quadraticBezierTo(38, 198, 49, 220),
+      _line(const Color(0x4089accb), 1.1),
+    );
+
+    // 4. Minus (−) button near top inner edge
+    final minusDown = pressed.contains('−') || pressed.contains('-');
+    final minusRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: const Offset(108, 60), width: 15, height: 6.5),
+      const Radius.circular(3.5),
+    );
+    _keycap(c, Path()..addRRect(minusRect), minusDown);
+    c.drawLine(
+      const Offset(104, 60),
+      const Offset(112, 60),
+      _line(minusDown ? _ink : _white, 1.5),
+    );
+
+    // 5. Left Analog Stick with signature KS31 RGB luminous halo ring (upper-left!)
+    _rgbRingStick(
+      c,
+      const Offset(76, 94),
+      left,
+      clickPressed: pressed.contains('L3'),
+      ringRadius: 24,
+      connected: leftConnected,
+    );
+
+    // 6. Classic sculpted '+' D-Pad (middle-left, exact match to KS31 photo!)
+    _crossDpad(c, const Offset(76, 152));
+
+    // 7. Bottom twin round buttons: T (Turbo) & Capture (O)
+    _miniRoundButton(c, const Offset(63, 198), 'T', false);
+    _miniRoundButton(
+      c,
+      const Offset(93, 198),
+      'O',
+      pressed.contains('O'),
+      isCapture: true,
+    );
+  }
+
+  void _drawRightJoyCon(Canvas c) {
+    // 0. Live VR Laser Beam shooting out of the top of Joy-Con (R) when active!
+    if (laserActive && rightConnected) {
+      final beamGlow = Paint()
+        ..shader = ui.Gradient.linear(
+          const Offset(254, 24),
+          const Offset(254, 0),
+          const [Color(0xee38f6ff), Color(0x0038f6ff)],
+        )
+        ..strokeWidth = 6.0
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+      final beamCore = Paint()
+        ..shader = ui.Gradient.linear(
+          const Offset(254, 24),
+          const Offset(254, 0),
+          const [Color(0xffffffff), Color(0x0051f0cc)],
+        )
+        ..strokeWidth = 2.0
+        ..strokeCap = StrokeCap.round;
+      c.drawLine(const Offset(254, 24), const Offset(254, 2), beamGlow);
+      c.drawLine(const Offset(254, 24), const Offset(254, 2), beamCore);
+      c.drawCircle(
+        const Offset(254, 6),
+        3.5,
+        Paint()..color = const Color(0xff9cfcff),
+      );
+    }
+
+    // 1. Top outer ZR trigger & inner R bumper (Láser VR!)
+    _joyConShoulder(
+      c,
+      const Rect.fromLTWH(248, 16, 40, 16),
+      'ZR',
+      pressed.contains('ZR') || pressed.contains('R2'),
+      roundLeft: false,
+    );
+    _joyConShoulder(
+      c,
+      const Rect.fromLTWH(214, 34, 58, 13),
+      'R',
+      pressed.contains('R') || laserActive,
+      roundLeft: false,
+    );
+
+    // 2. Inner left slide rail (straight edge like Switch Joy-Con R)
+    final railRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(201, 52, 8, 164),
+      const Radius.circular(3),
+    );
+    c.drawRRect(railRect, Paint()..color = const Color(0xff0b1320));
+    c.drawRRect(railRect, _line(const Color(0xff3a506b), 0.9));
+
+    // Inner rail SL & SR tactile tabs + 4 blue status LEDs
+    _railButton(c, const Offset(203, 78), 'SL', pressed.contains('SL (Der)'));
+    _railLeds(c, 204, rightConnected);
+    _railButton(c, const Offset(203, 174), 'SR', pressed.contains('SR (Der)'));
+
+    // 3. Ergonomic Joy-Con (R) contoured shell (straight left rail, curved right grip)
+    final outline = Path()
+      ..moveTo(208, 46)
+      ..lineTo(261, 46)
+      ..cubicTo(285, 46, 295, 65, 297, 94)
+      ..cubicTo(300, 136, 301, 178, 293, 212)
+      ..cubicTo(288, 231, 273, 236, 257, 229)
+      ..cubicTo(242, 222, 228, 217, 208, 217)
+      ..close();
+    _shell(c, outline);
+
+    // Subtle matte-grip seam accent on right palm contour
+    c.drawPath(
+      Path()
+        ..moveTo(289, 162)
+        ..quadraticBezierTo(292, 198, 281, 220),
+      _line(const Color(0x4089accb), 1.1),
+    );
+
+    // 4. Plus (+) button near top inner edge
+    final plusDown = pressed.contains('+');
+    _keycap(
+      c,
+      Path()..addOval(Rect.fromCircle(center: const Offset(222, 60), radius: 7.5)),
+      plusDown,
+    );
+    c.drawLine(
+      const Offset(218.5, 60),
+      const Offset(225.5, 60),
+      _line(plusDown ? _ink : _white, 1.5),
+    );
+    c.drawLine(
+      const Offset(222, 56.5),
+      const Offset(222, 63.5),
+      _line(plusDown ? _ink : _white, 1.5),
+    );
+
+    // 5. Authentic Switch / LinYuvo KS31 ABXY diamond (X top, A right, B bottom, Y left!)
+    for (final (label, x, y) in const [
+      ('X', 255.0, 74.0),
+      ('A', 276.0, 94.0),
+      ('B', 255.0, 114.0),
+      ('Y', 234.0, 94.0),
+    ]) {
+      _button(c, Offset(x, y), label, label, 10.5);
+    }
+
+    // 6. Right Analog Stick with signature KS31 RGB luminous halo ring (lower-right!)
+    _rgbRingStick(
+      c,
+      const Offset(252, 154),
+      right,
+      clickPressed: pressed.contains('R3'),
+      ringRadius: 24,
+      connected: rightConnected,
+    );
+
+    // 7. Bottom twin round buttons: Home (⌂) & T (Turbo)
+    _miniRoundButton(
+      c,
+      const Offset(237, 198),
+      'Home',
+      pressed.contains('Home'),
+      isHome: true,
+    );
+    _miniRoundButton(c, const Offset(267, 198), 'T', false);
+  }
+
+  void _joyConShoulder(
+    Canvas c,
+    Rect rect,
+    String label,
+    bool down, {
+    required bool roundLeft,
+  }) {
+    final rrect = RRect.fromRectAndCorners(
+      rect,
+      topLeft: Radius.circular(roundLeft ? 10 : 5),
+      topRight: Radius.circular(roundLeft ? 5 : 10),
+      bottomLeft: const Radius.circular(4),
+      bottomRight: const Radius.circular(4),
+    );
+    _keycap(c, Path()..addRRect(rrect), down);
+    _text(c, rect.center, label, 9.5, down ? _ink : _white);
+  }
+
+  void _railButton(Canvas c, Offset center, String label, bool down) {
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: center, width: 7, height: 22),
+      const Radius.circular(3),
+    );
+    _keycap(c, Path()..addRRect(rect), down);
+    final tagX = center.dx < 165 ? center.dx + 12 : center.dx - 12;
+    _text(c, Offset(tagX, center.dy), label, 7.2, down ? _mint : _legends);
+  }
+
+  void _railLeds(Canvas c, double x, bool connected) {
+    for (var i = 0; i < 4; i++) {
+      final y = 112.0 + i * 9.0;
+      final lit = connected && i < 2;
+      if (lit) {
+        c.drawCircle(
+          Offset(x, y),
+          3.4,
+          Paint()
+            ..color = const Color(0x8838bdf8)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+        );
+      }
+      c.drawCircle(
+        Offset(x, y),
+        1.9,
+        Paint()..color = lit ? const Color(0xff7dd3fc) : const Color(0xff2b3c50),
+      );
+    }
+  }
+
+  void _rgbRingStick(
+    Canvas c,
+    Offset at,
+    Offset input, {
+    required bool clickPressed,
+    required double ringRadius,
+    required bool connected,
+  }) {
+    var vector = input.isFinite ? Offset(input.dx, -input.dy) : Offset.zero;
+    if (vector.distance > 1) vector /= vector.distance;
+    final active = vector.distance > .04 || clickPressed;
+
+    c.save();
+    c.translate(at.dx, at.dy);
+
+    // Outer recessed well
+    c.drawCircle(Offset.zero, ringRadius, Paint()..color = _ink);
+
+    // Signature LinYuvo KS31 luminous RGB LED ring around the thumbstick
+    final ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = active ? 3.2 : 2.3
+      ..shader = ui.Gradient.sweep(
+        Offset.zero,
+        connected
+            ? (active
+                  ? const [
+                      Color(0xff51f0cc),
+                      Color(0xff38bdf8),
+                      Color(0xffc084fc),
+                      Color(0xfff472b6),
+                      Color(0xff51f0cc),
+                    ]
+                  : const [
+                      Color(0xff38bdf8),
+                      Color(0xff818cf8),
+                      Color(0xffe879f9),
+                      Color(0xff22d3ee),
+                      Color(0xff38bdf8),
+                    ])
+            : const [Color(0xff3b4f66), Color(0xff3b4f66)],
+        connected ? const [0.0, 0.25, 0.5, 0.75, 1.0] : const [0.0, 1.0],
+      );
+    if (connected) {
+      c.drawCircle(
+        Offset.zero,
+        ringRadius - 1,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = active ? 6.0 : 4.0
+          ..color = active ? const Color(0x6651f0cc) : const Color(0x4438bdf8)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
+      );
+    }
+    c.drawCircle(Offset.zero, ringRadius - 1, ringPaint);
+
+    // Inner travel collar
+    c.drawCircle(Offset.zero, ringRadius - 5.5, _line(const Color(0xff2c3f55)));
+
+    // Movable concave thumbstick cap
+    final cap = vector * 8.5;
+    _keycap(
+      c,
+      Path()..addOval(Rect.fromCircle(center: cap, radius: 13.5)),
+      active,
+    );
+    c.drawCircle(
+      cap,
+      9.8,
+      _line(active ? const Color(0xff187a67) : _rim, 1.3),
+    );
+    if (clickPressed) {
+      _text(c, cap, 'L/R', 6.5, _ink);
+    }
+    c.restore();
+  }
+
+  void _crossDpad(Canvas c, Offset at) {
+    c.save();
+    c.translate(at.dx, at.dy);
+    // Unified cross recess shadow
+    final cross = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(-7, -21, 7, 21),
+          const Radius.circular(3.5),
+        ),
+      )
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(-21, -7, 21, 7),
+          const Radius.circular(3.5),
+        ),
+      );
+    c.drawPath(cross.shift(const Offset(0, 1.2)), Paint()..color = _ink);
+    c.drawPath(cross, Paint()..color = const Color(0xff233346));
+    c.drawPath(cross, _line(const Color(0xff5a738f), 0.9));
+
+    for (final direction in _directions) {
+      final lit = pressed.contains(direction);
+      final arm = RRect.fromLTRBR(-5.5, -19.5, 5.5, -5.5, const Radius.circular(2.5));
+      if (lit) {
+        c.drawRRect(arm, Paint()..color = _mint);
+      }
+      c.drawPath(
+        Path()
+          ..moveTo(-3.2, -11.5)
+          ..lineTo(0, -15.0)
+          ..lineTo(3.2, -11.5),
+        _line(lit ? _ink : _legends, 1.35),
+      );
+      c.rotate(math.pi / 2);
+    }
+    // Center concave dimple
+    c.drawCircle(Offset.zero, 3.6, Paint()..color = const Color(0xff142030));
+    c.restore();
+  }
+
+  void _miniRoundButton(
+    Canvas c,
+    Offset center,
+    String label,
+    bool down, {
+    bool isCapture = false,
+    bool isHome = false,
+  }) {
+    _keycap(
+      c,
+      Path()..addOval(Rect.fromCircle(center: center, radius: 8.0)),
+      down,
+    );
+    final fg = down ? _ink : _white;
+    if (isCapture) {
+      c.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: center, width: 7.5, height: 7.5),
+          const Radius.circular(1.5),
+        ),
+        _line(fg, 1.15),
+      );
+      c.drawCircle(center, 1.6, Paint()..color = fg);
+    } else if (isHome) {
+      final roof = Path()
+        ..moveTo(center.dx - 4.2, center.dy + 0.5)
+        ..lineTo(center.dx, center.dy - 3.6)
+        ..lineTo(center.dx + 4.2, center.dy + 0.5)
+        ..lineTo(center.dx + 3.0, center.dy + 0.5)
+        ..lineTo(center.dx + 3.0, center.dy + 3.8)
+        ..lineTo(center.dx - 3.0, center.dy + 3.8)
+        ..lineTo(center.dx - 3.0, center.dy + 0.5)
+        ..close();
+      c.drawPath(roof, _line(fg, 1.15));
+    } else {
+      _text(c, center, label, 8.5, fg);
+    }
+  }
+
+  void _drawJoyConStatusBadge(
+    Canvas c,
+    Offset center,
+    String label,
+    bool connected,
+  ) {
+    final dotColor = connected ? _mint : const Color(0xfff59e0b);
+    c.drawCircle(Offset(center.dx - 34, center.dy), 3.0, Paint()..color = dotColor);
+    _text(
+      c,
+      Offset(center.dx + 3, center.dy),
+      label,
+      9.0,
+      connected ? _white : const Color(0xff7f96af),
+      spacing: 0.9,
+    );
+  }
+
   void _gamepad(Canvas c) {
     void key(Offset at, double width, String label) {
       final rect = Rect.fromCenter(center: at, width: width, height: 20);
@@ -501,6 +1113,14 @@ class _Diagram extends CustomPainter {
   bool shouldRepaint(_Diagram oldDelegate) =>
       park != oldDelegate.park ||
       sharedTriggers != oldDelegate.sharedTriggers ||
+      splitJoyCon != oldDelegate.splitJoyCon ||
+      leftConnected != oldDelegate.leftConnected ||
+      rightConnected != oldDelegate.rightConnected ||
+      laserActive != oldDelegate.laserActive ||
+      (interControllerDistanceCm - oldDelegate.interControllerDistanceCm).abs() >
+          0.5 ||
+      (leftRollRad - oldDelegate.leftRollRad).abs() > 0.01 ||
+      (rightRollRad - oldDelegate.rightRollRad).abs() > 0.01 ||
       dual != oldDelegate.dual ||
       english != oldDelegate.english ||
       left != oldDelegate.left ||
