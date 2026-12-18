@@ -545,7 +545,9 @@ class VrMiniControllerMapper {
       keyCode: keyCode,
       unswapNintendoFace: _shouldUnswapNintendoFace(event),
     );
-    if (spec == null || spec.isOsReserved) return false;
+    if (spec == null || (spec.isOsReserved && spec.button != VrKs31Button.home)) {
+      return false;
+    }
 
     final pressed = event.pressed;
     final rawLabel = event.keyLabel ?? 'KEYCODE_$keyCode';
@@ -708,7 +710,13 @@ class VrMiniControllerMapper {
           pressed,
         );
       case VrKs31Button.home:
-        return false;
+        // If Android delivers gamepad KEYCODE_HOME to the activity instead of
+        // exiting to the OS launcher, route it safely into VRlizate's Menu.
+        _lastKs31Action = VrKs31Action.openMenu;
+        driver?.updateSemanticAction(
+          VrKs31Action.openMenu.semanticId,
+          pressed,
+        );
     }
 
     final actionLabel = switch (_lastKs31Action!) {
@@ -740,6 +748,7 @@ class VrMiniControllerMapper {
         sensitivity: cfg.gyroSensitivity,
         rangeX: cfg.pointerRangeX,
         rangeY: cfg.pointerRangeY,
+        invertX: cfg.invertX,
         invertY: cfg.invertY,
       );
       _laserX = aim.laserX;
@@ -920,6 +929,7 @@ class VrMiniControllerMapper {
           sensitivity: cfg.gyroSensitivity,
           rangeX: cfg.pointerRangeX,
           rangeY: cfg.pointerRangeY,
+          invertX: cfg.invertX,
           invertY: cfg.invertY,
         );
         _laserX = aim.laserX;
@@ -954,8 +964,9 @@ class VrMiniControllerMapper {
     // On DualShock 4 / DualSense / Switch Pro, +Y is counter-clockwise (left),
     // so -gy moves laser right; +X pitches nose up.
     final gain = cfg.gyroSensitivity;
+    final dxSign = cfg.invertX ? -1.0 : 1.0;
     final dySign = cfg.invertY ? -1.0 : 1.0;
-    _laserX = (_laserX - gy * dt * gain).clamp(
+    _laserX = (_laserX - gy * dt * gain * dxSign).clamp(
       -cfg.pointerRangeX,
       cfg.pointerRangeX,
     );
@@ -983,11 +994,10 @@ class VrMiniControllerMapper {
 
     if (cfg.useGyroPointer &&
         (event.deltaX.abs() > 0.01 || event.deltaY.abs() > 0.01)) {
+      final dxSign = cfg.invertX ? -1.0 : 1.0;
       final dySign = cfg.invertY ? 1.0 : -1.0;
-      _laserX = (_laserX + event.deltaX * cfg.airMouseSensitivity).clamp(
-        -cfg.pointerRangeX,
-        cfg.pointerRangeX,
-      );
+      _laserX = (_laserX + event.deltaX * cfg.airMouseSensitivity * dxSign)
+          .clamp(-cfg.pointerRangeX, cfg.pointerRangeX);
       _laserY = (_laserY + event.deltaY * cfg.airMouseSensitivity * dySign)
           .clamp(-cfg.pointerRangeY, cfg.pointerRangeY);
       _pointerActive = true;
@@ -1436,7 +1446,7 @@ class VrMiniControllerMapper {
   void _recomputeRightStick({required VrGamepadDriver? driver}) {
     final cfg = config;
     final dz2 = cfg.stickDeadzone * cfg.stickDeadzone;
-    final rx = _rightStickX.clamp(-1.0, 1.0);
+    final rx = (cfg.invertX ? -_rightStickX : _rightStickX).clamp(-1.0, 1.0);
     final ry = (cfg.invertY ? -_rightStickY : _rightStickY).clamp(-1.0, 1.0);
     final active = rx * rx + ry * ry > dz2;
     _lookX = active ? rx : 0.0;
@@ -1495,6 +1505,7 @@ class VrMiniControllerMapper {
 
     double mx = _rawX;
     double my = _rawY;
+    if (cfg.invertX) mx = -mx;
     if (cfg.invertY) my = -my;
 
     if (!_isDualStickActive &&

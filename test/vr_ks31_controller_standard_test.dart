@@ -339,15 +339,14 @@ void main() {
         );
       }
 
-      // Left L (102) -> nav_back; Right SL (102) -> grip_right (same keycode, different hand!)
+      // Left L (102) -> nav_back; Right SR (102, top rail!) -> nav_forward!
       press(VrControllerHand.left, 102);
       expect(mapper.lastKs31Button, VrKs31Button.l);
       expect(semanticActions.last, ('nav_back', true));
 
       press(VrControllerHand.right, 102);
-      expect(mapper.lastKs31Button, VrKs31Button.slRight);
-      expect(mapper.isRightGripHeld, isTrue);
-      expect(semanticActions.last, ('grip_right', true));
+      expect(mapper.lastKs31Button, VrKs31Button.srRight);
+      expect(semanticActions.last, ('nav_forward', true));
 
       // Left SL (103) -> passthrough toggle; Left SR (105) -> nav_forward
       press(VrControllerHand.left, 103);
@@ -359,10 +358,11 @@ void main() {
       expect(mapper.lastKs31Button, VrKs31Button.srLeft);
       expect(semanticActions.last, ('nav_forward', true));
 
-      // Right SR (104) -> nav_forward; Left ZL (104) -> grip_left
+      // Right SL (104, bottom rail!) -> grip_right; Left ZL (104) -> grip_left
       press(VrControllerHand.right, 104);
-      expect(mapper.lastKs31Button, VrKs31Button.srRight);
-      expect(semanticActions.last, ('nav_forward', true));
+      expect(mapper.lastKs31Button, VrKs31Button.slRight);
+      expect(mapper.isRightGripHeld, isTrue);
+      expect(semanticActions.last, ('grip_right', true));
 
       press(VrControllerHand.left, 104);
       expect(mapper.lastKs31Button, VrKs31Button.zl);
@@ -405,6 +405,7 @@ void main() {
       expect(fusion.distanceSource, VrControllerDistanceSource.calibratedDefault);
 
       // Spread hands outward: Left turns left (+gy -> negative yaw), Right turns right (-gy -> positive yaw)
+      // Canonical VR frame flat face-up rest has gravity along +Y (0, 9.81, 0).
       for (var i = 0; i < 20; i++) {
         fusion.ingestSample(
           hand: VrControllerHand.left,
@@ -412,8 +413,8 @@ void main() {
           gyroY: 1.5, // CCW -> outward left
           gyroZ: 0.0,
           accelX: 0.0,
-          accelY: 0.0,
-          accelZ: 9.81,
+          accelY: 9.81,
+          accelZ: 0.0,
           hasAccel: true,
           dtSeconds: 0.02,
         );
@@ -423,8 +424,8 @@ void main() {
           gyroY: -1.5, // CW -> outward right
           gyroZ: 0.0,
           accelX: 0.0,
-          accelY: 0.0,
-          accelZ: 9.81,
+          accelY: 9.81,
+          accelZ: 0.0,
           hasAccel: true,
           dtSeconds: 0.02,
         );
@@ -433,6 +434,12 @@ void main() {
       expect(fusion.hasDualImu, isTrue);
       expect(fusion.distanceSource, VrControllerDistanceSource.biomechanical);
       expect(spreadDist, greaterThan(0.42));
+
+      // Verify exact non-inverted left/right yaw, pitch, roll, and upright grip!
+      final snap = fusion.snapshot();
+      expect(snap.leftHand.yawRad, lessThan(-0.3)); // swung LEFT -> negative
+      expect(snap.rightHand.yawRad, greaterThan(0.3)); // swung RIGHT -> positive
+      expect(snap.rightHand.accelMagnitudeG, closeTo(1.0, 0.05));
 
       // Optical RGB LED ring tracker sees real separation of 58 cm with high confidence!
       fusion.applyOpticalObservation(
@@ -457,12 +464,74 @@ void main() {
         gyroY: 0.0,
         gyroZ: 0.0,
         accelX: 0.0,
-        accelY: 0.0,
-        accelZ: 9.81,
+        accelY: 9.81,
+        accelZ: 0.0,
         hasAccel: true,
         dtSeconds: 0.02,
       );
       expect(fusion.distanceSource, VrControllerDistanceSource.biomechanical);
+    });
+
+    test('Dual-IMU preserves exact non-inverted left/right/up/down/roll in flat & upright grips', () {
+      final fusion = VrDualHandImuFusion();
+
+      // 1. Flat grip: roll LEFT (+gyroZ, +accelX) -> negative roll (CCW/left),
+      //    pitch UP (+gyroX, -accelZ) -> positive pitch (+laserY),
+      //    yaw LEFT (+gyroY) -> negative yaw (-laserX).
+      for (var i = 0; i < 15; i++) {
+        fusion.ingestSample(
+          hand: VrControllerHand.right,
+          gyroX: 0.9, // nose UP
+          gyroY: 1.0, // turn LEFT
+          gyroZ: 0.7, // roll CCW (LEFT)
+          accelX: 3.5, // right edge higher -> rolled LEFT
+          accelY: 8.5,
+          accelZ: -3.2, // forward (-Z) raised -> pitched UP
+          hasAccel: true,
+          dtSeconds: 0.02,
+        );
+      }
+      final flatSnap = fusion.snapshot();
+      expect(flatSnap.rightHand.yawRad, lessThan(0.0));
+      expect(flatSnap.rightHand.pitchRad, greaterThan(0.0));
+      expect(flatSnap.rightHand.rollRad, lessThan(0.0));
+      final aimNormal = fusion.computeLaserOffset(
+        hand: VrControllerHand.right,
+        sensitivity: 1.0,
+        rangeX: 0.8,
+        rangeY: 0.65,
+      );
+      expect(aimNormal.laserX, lessThan(0.0)); // aims LEFT
+      expect(aimNormal.laserY, greaterThan(0.0)); // aims UP
+
+      // invertX flips only horizontal laserX
+      final aimInvertedX = fusion.computeLaserOffset(
+        hand: VrControllerHand.right,
+        sensitivity: 1.0,
+        rangeX: 0.8,
+        rangeY: 0.65,
+        invertX: true,
+      );
+      expect(aimInvertedX.laserX, greaterThan(0.0));
+      expect(aimInvertedX.laserY, greaterThan(0.0));
+
+      // 2. Upright vertical Switch grip (accel along -Z_vr = world UP):
+      //    turning wrist LEFT gives gyroZ < 0 -> gravity-projected world yaw < 0 (LEFT)!
+      final upright = VrDualHandImuFusion();
+      for (var i = 0; i < 15; i++) {
+        upright.ingestSample(
+          hand: VrControllerHand.left,
+          gyroX: 0.0,
+          gyroY: 0.0,
+          gyroZ: -1.2, // CCW around -Z_vr (world up) = LEFT
+          accelX: 0.0,
+          accelY: 0.0,
+          accelZ: -9.81,
+          hasAccel: true,
+          dtSeconds: 0.02,
+        );
+      }
+      expect(upright.snapshot().leftHand.yawRad, lessThan(-0.25));
     });
   });
 }

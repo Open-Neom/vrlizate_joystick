@@ -83,6 +83,10 @@ class VrMiniControllerSettings extends ValueNotifier<VrMiniControllerConfig> {
     unawaited(updateConfig(value.copyWith(rotateStick90Ccw: enabled)));
   }
 
+  void setInvertX(bool enabled) {
+    unawaited(updateConfig(value.copyWith(invertX: enabled)));
+  }
+
   void setInvertY(bool enabled) {
     unawaited(updateConfig(value.copyWith(invertY: enabled)));
   }

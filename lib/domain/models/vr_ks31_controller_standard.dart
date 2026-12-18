@@ -30,10 +30,10 @@ enum VrKs31Button {
   y(VrControllerHand.right, 'Y', 'Botón Y (Izquierda)'),
   r(VrControllerHand.right, 'R', 'Bumper Derecho R'),
   zr(VrControllerHand.right, 'ZR', 'Gatillo Derecho ZR'),
-  slRight(VrControllerHand.right, 'SL (Der)', 'Riel Superior Derecho SL'),
-  srRight(VrControllerHand.right, 'SR (Der)', 'Riel Inferior Derecho SR'),
+  srRight(VrControllerHand.right, 'SR (Der)', 'Riel Superior Derecho SR'),
+  slRight(VrControllerHand.right, 'SL (Der)', 'Riel Inferior Derecho SL'),
   plus(VrControllerHand.right, '+', 'Botón Más (+)'),
-  home(VrControllerHand.right, 'Home', 'Botón Home (Reservado Android)'),
+  home(VrControllerHand.right, 'Home', 'Botón Home (Menú VR / Android)'),
   r3(VrControllerHand.right, 'R3', 'Clic Stick Derecho R3');
 
   const VrKs31Button(this.hand, this.printedLabel, this.labelEs);
@@ -129,8 +129,8 @@ class VrKs31ButtonSpec {
 ///   Nintendo printed letters to Xbox positions (`KEYCODE_BUTTON_B (97)` is
 ///   physically printed **`A`**, `KEYCODE_BUTTON_A (96)` is printed **`B`**,
 ///   `KEYCODE_BUTTON_Y (100)` is printed **`X`**, `KEYCODE_BUTTON_X (99)` is
-///   printed **`Y`**), while `R=103`, `ZR=105`, `SL=102`, `SR=104`, `+=108`,
-///   `R3=107`, and `Home=3` (intercepted by Android OS).
+///   printed **`Y`**), while `R=103`, `ZR=105`, top rail `SR=102`, bottom rail
+///   `SL=104`, `+=108`, `R3=107`, and `Home=3` (intercepted by Android OS).
 abstract final class VrKs31StandardSpec {
   /// Physical outer diameter of the illuminated KS31 thumbstick RGB LED ring
   /// in meters (`24.5 mm`), used by optical camera triangulation.
@@ -255,16 +255,16 @@ abstract final class VrKs31StandardSpec {
       summaryEs: 'Clic / Disparo primario Láser 3DoF / Acelerador',
     ),
     VrKs31ButtonSpec(
-      button: VrKs31Button.slRight,
+      button: VrKs31Button.srRight,
       androidKeyCode: 102,
-      action: VrKs31Action.gripRight,
-      summaryEs: 'Agarre mano derecha',
+      action: VrKs31Action.navigateForward,
+      summaryEs: 'Riel superior derecho SR · Adelante rápido / Página siguiente',
     ),
     VrKs31ButtonSpec(
-      button: VrKs31Button.srRight,
+      button: VrKs31Button.slRight,
       androidKeyCode: 104,
-      action: VrKs31Action.navigateForward,
-      summaryEs: 'Adelante rápido / Página o categoría siguiente',
+      action: VrKs31Action.gripRight,
+      summaryEs: 'Riel inferior derecho SL · Agarre mano derecha',
     ),
     VrKs31ButtonSpec(
       button: VrKs31Button.plus,
@@ -339,6 +339,8 @@ class VrHandPose6Dof {
     this.yawRad = 0.0,
     this.rollRad = 0.0,
     vm.Vector3? headRelativePositionMeters,
+    vm.Vector3? gravityVector,
+    this.accelMagnitudeG = 1.0,
     this.imuActive = false,
     this.hasAccelerometer = false,
     this.sampleCount = 0,
@@ -349,7 +351,8 @@ class VrHandPose6Dof {
              hand == VrControllerHand.left ? -0.17 : 0.17,
              -0.28,
              -0.34,
-           );
+           ),
+       gravityVector = gravityVector ?? vm.Vector3(0.0, 1.0, 0.0);
 
   final VrControllerHand hand;
   final vm.Quaternion orientation;
@@ -360,6 +363,13 @@ class VrHandPose6Dof {
   /// Estimated controller position in meters relative to visor eye center
   /// (`+X` right, `+Y` up, `-Z` forward).
   final vm.Vector3 headRelativePositionMeters;
+
+  /// Unit gravity-up vector in the controller's canonical VR frame
+  /// (`+X` right, `+Y` up, `+Z` back). Flat face-up rest is `(0, 1, 0)`.
+  final vm.Vector3 gravityVector;
+
+  /// Latest measured accelerometer magnitude in earth gravities (`1.0 G` at rest).
+  final double accelMagnitudeG;
 
   final bool imuActive;
   final bool hasAccelerometer;

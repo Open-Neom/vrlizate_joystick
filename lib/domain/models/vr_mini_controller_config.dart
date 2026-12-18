@@ -16,6 +16,7 @@ class VrMiniControllerConfig {
     this.gyroSensitivity = 0.85,
     this.airMouseSensitivity = 0.0045,
     this.rotateStick90Ccw = false,
+    this.invertX = false,
     this.invertY = false,
     this.swapTriggers = false,
     this.vrParkVolumeButtons = false,
@@ -51,6 +52,9 @@ class VrMiniControllerConfig {
   /// remote stays in vertical `@+C` firmware mode while held horizontally with
   /// the stick in the left hand and the 4 buttons in the right hand.
   final bool rotateStick90Ccw;
+
+  /// Inverts the horizontal stick / laser axis (Left ↔ Right).
+  final bool invertX;
 
   /// Inverts the vertical stick axis (+Y / -Y).
   final bool invertY;
@@ -92,6 +96,7 @@ class VrMiniControllerConfig {
     double? gyroSensitivity,
     double? airMouseSensitivity,
     bool? rotateStick90Ccw,
+    bool? invertX,
     bool? invertY,
     bool? swapTriggers,
     bool? vrParkVolumeButtons,
@@ -109,6 +114,7 @@ class VrMiniControllerConfig {
     airMouseSensitivity: (airMouseSensitivity ?? this.airMouseSensitivity)
         .clamp(0.001, 0.02),
     rotateStick90Ccw: rotateStick90Ccw ?? this.rotateStick90Ccw,
+    invertX: invertX ?? this.invertX,
     invertY: invertY ?? this.invertY,
     swapTriggers: swapTriggers ?? this.swapTriggers,
     vrParkVolumeButtons: vrParkVolumeButtons ?? this.vrParkVolumeButtons,
@@ -129,6 +135,7 @@ class VrMiniControllerConfig {
     'gyroSensitivity': gyroSensitivity,
     'airMouseSensitivity': airMouseSensitivity,
     'rotateStick90Ccw': rotateStick90Ccw,
+    'invertX': invertX,
     'invertY': invertY,
     'swapTriggers': swapTriggers,
     'vrParkVolumeButtons': vrParkVolumeButtons,
@@ -156,6 +163,7 @@ class VrMiniControllerConfig {
       gyroSensitivity: readNum('gyroSensitivity', 0.85, 0.2, 2.5),
       airMouseSensitivity: readNum('airMouseSensitivity', 0.0045, 0.001, 0.02),
       rotateStick90Ccw: json['rotateStick90Ccw'] == true,
+      invertX: json['invertX'] == true,
       invertY: json['invertY'] == true,
       swapTriggers: json['swapTriggers'] == true,
       vrParkVolumeButtons: json['vrParkVolumeButtons'] == true,
@@ -177,6 +185,7 @@ class VrMiniControllerConfig {
       other.gyroSensitivity == gyroSensitivity &&
       other.airMouseSensitivity == airMouseSensitivity &&
       other.rotateStick90Ccw == rotateStick90Ccw &&
+      other.invertX == invertX &&
       other.invertY == invertY &&
       other.swapTriggers == swapTriggers &&
       other.vrParkVolumeButtons == vrParkVolumeButtons &&
@@ -195,6 +204,7 @@ class VrMiniControllerConfig {
     gyroSensitivity,
     airMouseSensitivity,
     rotateStick90Ccw,
+    invertX,
     invertY,
     swapTriggers,
     vrParkVolumeButtons,

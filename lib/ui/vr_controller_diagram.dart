@@ -22,8 +22,22 @@ class VrControllerDiagram extends StatelessWidget {
     this.rightConnected = true,
     this.laserActive = false,
     this.interControllerDistanceCm = 32.0,
+    this.leftPitchRad = 0.0,
+    this.leftYawRad = 0.0,
     this.leftRollRad = 0.0,
+    this.rightPitchRad = 0.0,
+    this.rightYawRad = 0.0,
     this.rightRollRad = 0.0,
+    this.leftMotionOffset = Offset.zero,
+    this.rightMotionOffset = Offset.zero,
+    this.leftAccelTilt = Offset.zero,
+    this.rightAccelTilt = Offset.zero,
+    this.leftImuActive = false,
+    this.rightImuActive = false,
+    this.leftHasAccel = false,
+    this.rightHasAccel = false,
+    this.laserAim = Offset.zero,
+    this.leftLaserAim = Offset.zero,
     required this.dual,
     required this.pressed,
     required this.left,
@@ -32,8 +46,13 @@ class VrControllerDiagram extends StatelessWidget {
 
   final bool park, dual, sharedTriggers, splitJoyCon;
   final bool leftConnected, rightConnected, laserActive;
+  final bool leftImuActive, rightImuActive, leftHasAccel, rightHasAccel;
   final double interControllerDistanceCm;
-  final double leftRollRad, rightRollRad;
+  final double leftPitchRad, leftYawRad, leftRollRad;
+  final double rightPitchRad, rightYawRad, rightRollRad;
+  final Offset leftMotionOffset, rightMotionOffset;
+  final Offset leftAccelTilt, rightAccelTilt;
+  final Offset laserAim, leftLaserAim;
   final Set<String> pressed;
   final Offset left, right;
 
@@ -77,8 +96,22 @@ class VrControllerDiagram extends StatelessWidget {
               rightConnected,
               laserActive,
               interControllerDistanceCm,
+              leftPitchRad,
+              leftYawRad,
               leftRollRad,
+              rightPitchRad,
+              rightYawRad,
               rightRollRad,
+              leftMotionOffset,
+              rightMotionOffset,
+              leftAccelTilt,
+              rightAccelTilt,
+              leftImuActive,
+              rightImuActive,
+              leftHasAccel,
+              rightHasAccel,
+              laserAim,
+              leftLaserAim,
               dual,
               Set.unmodifiable(pressed),
               left,
@@ -101,8 +134,22 @@ class _Diagram extends CustomPainter {
     this.rightConnected,
     this.laserActive,
     this.interControllerDistanceCm,
+    this.leftPitchRad,
+    this.leftYawRad,
     this.leftRollRad,
+    this.rightPitchRad,
+    this.rightYawRad,
     this.rightRollRad,
+    this.leftMotionOffset,
+    this.rightMotionOffset,
+    this.leftAccelTilt,
+    this.rightAccelTilt,
+    this.leftImuActive,
+    this.rightImuActive,
+    this.leftHasAccel,
+    this.rightHasAccel,
+    this.laserAim,
+    this.leftLaserAim,
     this.dual,
     this.pressed,
     this.left,
@@ -112,7 +159,13 @@ class _Diagram extends CustomPainter {
 
   final bool park, dual, english, sharedTriggers, splitJoyCon;
   final bool leftConnected, rightConnected, laserActive;
-  final double interControllerDistanceCm, leftRollRad, rightRollRad;
+  final bool leftImuActive, rightImuActive, leftHasAccel, rightHasAccel;
+  final double interControllerDistanceCm;
+  final double leftPitchRad, leftYawRad, leftRollRad;
+  final double rightPitchRad, rightYawRad, rightRollRad;
+  final Offset leftMotionOffset, rightMotionOffset;
+  final Offset leftAccelTilt, rightAccelTilt;
+  final Offset laserAim, leftLaserAim;
   final Set<String> pressed;
   final Offset left, right;
 
@@ -471,11 +524,41 @@ class _Diagram extends CustomPainter {
     return active;
   }
 
+  void _apply3dHandTransform(
+    Canvas c, {
+    required Offset pivot,
+    required double pitchRad,
+    required double yawRad,
+    required double rollRad,
+    required Offset motionOffset,
+  }) {
+    final safePitch = (pitchRad.isFinite ? pitchRad : 0.0).clamp(-1.1, 1.1);
+    final safeYaw = (yawRad.isFinite ? yawRad : 0.0).clamp(-1.1, 1.1);
+    final safeRoll = (rollRad.isFinite ? rollRad : 0.0).clamp(-0.65, 0.65);
+    final mx = motionOffset.isFinite ? motionOffset.dx.clamp(-1.0, 1.0) : 0.0;
+    final my = motionOffset.isFinite ? motionOffset.dy.clamp(-1.0, 1.0) : 0.0;
+
+    // 3D spatial glide: moving hand left/right/up/down shifts Joy-Con in exact
+    // same screen direction (negative yaw = left, positive pitch = up).
+    final shiftX = (safeYaw * 12.0 + mx * 6.0).clamp(-16.0, 16.0);
+    final shiftY = (-safePitch * 12.0 - my * 6.0).clamp(-16.0, 16.0);
+
+    final perspective = Matrix4.identity()
+      ..setEntry(3, 2, 0.0024)
+      ..rotateX(safePitch * 0.44)
+      ..rotateY(-safeYaw * 0.44)
+      ..rotateZ(safeRoll * 0.58);
+
+    c.translate(pivot.dx + shiftX, pivot.dy + shiftY);
+    c.transform(perspective.storage);
+    c.translate(-pivot.dx, -pivot.dy);
+  }
+
   void _splitJoyCons(Canvas c) {
-    // 1. Center spatial VR bridge between the two physically independent Joy-Cons
+    // 1. Center spatial VR bridge + Live 3D Laser & Dual-IMU Target Radar
     _drawSplitBridge(c);
 
-    // 2. Left Joy-Con (L) — contoured Switch/KS31 left grip + straight inner rail
+    // 2. Left Joy-Con (L) — contoured Switch/KS31 left grip + 3D 6-axis pose
     c.save();
     if (!leftConnected) {
       c.saveLayer(
@@ -483,18 +566,19 @@ class _Diagram extends CustomPainter {
         Paint()..color = const Color(0x6bffffff),
       );
     }
-    final clampedLeftRoll = (leftRollRad.isFinite ? leftRollRad : 0.0).clamp(
-      -0.22,
-      0.22,
+    _apply3dHandTransform(
+      c,
+      pivot: const Offset(76, 134),
+      pitchRad: leftPitchRad,
+      yawRad: leftYawRad,
+      rollRad: leftRollRad,
+      motionOffset: leftMotionOffset,
     );
-    c.translate(80, 134);
-    c.rotate(clampedLeftRoll);
-    c.translate(-80, -134);
     _drawLeftJoyCon(c);
     if (!leftConnected) c.restore();
     c.restore();
 
-    // 3. Right Joy-Con (R) — straight inner rail + contoured Switch/KS31 right grip
+    // 3. Right Joy-Con (R) — contoured Switch/KS31 right grip + 3D 6-axis pose
     c.save();
     if (!rightConnected) {
       c.saveLayer(
@@ -502,71 +586,94 @@ class _Diagram extends CustomPainter {
         Paint()..color = const Color(0x6bffffff),
       );
     }
-    final clampedRightRoll = (rightRollRad.isFinite ? rightRollRad : 0.0).clamp(
-      -0.22,
-      0.22,
+    _apply3dHandTransform(
+      c,
+      pivot: const Offset(254, 134),
+      pitchRad: rightPitchRad,
+      yawRad: rightYawRad,
+      rollRad: rightRollRad,
+      motionOffset: rightMotionOffset,
     );
-    c.translate(250, 134);
-    c.rotate(clampedRightRoll);
-    c.translate(-250, -134);
     _drawRightJoyCon(c);
     if (!rightConnected) c.restore();
     c.restore();
 
-    // 4. Bottom status badges under each independent controller
+    // 4. Live VR Laser Beam connecting Right Joy-Con tip -> Center Target Radar
+    _drawLiveLaserBeamOverlay(c);
+
+    // 5. Bottom status badges under each independent controller (with 6-axis dot)
     _drawJoyConStatusBadge(
       c,
-      const Offset(80, 250),
-      'JOY-CON (L)',
+      const Offset(78, 250),
+      leftImuActive ? 'JOY-CON (L) · 6E' : 'JOY-CON (L)',
       leftConnected,
+      imuActive: leftImuActive,
+      hasAccel: leftHasAccel,
+      accelTilt: leftAccelTilt,
     );
     _drawJoyConStatusBadge(
       c,
-      const Offset(250, 250),
-      'JOY-CON (R)',
+      const Offset(252, 250),
+      rightImuActive ? 'JOY-CON (R) · 6E' : 'JOY-CON (R)',
       rightConnected,
+      imuActive: rightImuActive,
+      hasAccel: rightHasAccel,
+      accelTilt: rightAccelTilt,
     );
+  }
+
+  Offset _radarTargetPoint(Offset aim) {
+    final ax = aim.isFinite ? aim.dx.clamp(-1.0, 1.0) : 0.0;
+    final ay = aim.isFinite ? aim.dy.clamp(-1.0, 1.0) : 0.0;
+    // Radar box centered at (165, 84), radius ±21 px (+X right, +Y up -> -canvasY)
+    return Offset(165.0 + ax * 21.0, 84.0 - ay * 21.0);
+  }
+
+  void _drawLiveLaserBeamOverlay(Canvas c) {
+    if (!rightConnected && !leftConnected) return;
+    final target = _radarTargetPoint(laserAim);
+    final rightTip = Offset(
+      254.0 + (rightYawRad.isFinite ? rightYawRad.clamp(-1.0, 1.0) * 10.0 : 0.0),
+      26.0 - (rightPitchRad.isFinite ? rightPitchRad.clamp(-1.0, 1.0) * 10.0 : 0.0),
+    );
+    if (laserActive && rightConnected) {
+      final beamGlow = Paint()
+        ..shader = ui.Gradient.linear(
+          rightTip,
+          target,
+          const [Color(0xee38f6ff), Color(0xaa51f0cc)],
+        )
+        ..strokeWidth = 5.0
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+      final beamCore = Paint()
+        ..shader = ui.Gradient.linear(
+          rightTip,
+          target,
+          const [Color(0xffffffff), Color(0xff7efcff)],
+        )
+        ..strokeWidth = 1.7
+        ..strokeCap = StrokeCap.round;
+      c.drawLine(rightTip, target, beamGlow);
+      c.drawLine(rightTip, target, beamCore);
+    } else if (rightImuActive && rightConnected) {
+      // Subtle live aim ray preview even before pressing R
+      c.drawLine(
+        rightTip,
+        target,
+        _line(const Color(0x4451f0cc), 1.0),
+      );
+    }
   }
 
   void _drawSplitBridge(Canvas c) {
     final both = leftConnected && rightConnected;
     final beamColor = both ? const Color(0xaa51f0cc) : const Color(0x557c9ab9);
 
-    // Subtle wireless separation waves between the two handheld controllers
-    for (final dx in const [-16.0, 16.0]) {
-      final sign = dx < 0 ? -1.0 : 1.0;
-      c.drawArc(
-        Rect.fromCenter(center: Offset(165 + dx, 126), width: 16, height: 28),
-        sign < 0 ? -0.85 : math.pi - 0.85,
-        1.7,
-        false,
-        _line(beamColor, 1.3),
-      );
-    }
-
-    // Dashed separation axis
-    for (var x = 139.0; x <= 187.0; x += 6.0) {
-      c.drawLine(
-        Offset(x, 126),
-        Offset((x + 3.0).clamp(139.0, 191.0), 126),
-        _line(beamColor, 1.1),
-      );
-    }
-
-    // Distance pill (live optical / IMU inter-controller span)
-    final distLabel = '${interControllerDistanceCm.round()} cm';
-    final distRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: const Offset(165, 126), width: 46, height: 20),
-      const Radius.circular(10),
-    );
-    c.drawRRect(distRect, Paint()..color = const Color(0xff0d1c2e));
-    c.drawRRect(distRect, _line(both ? _mint : _rim, 1.0));
-    _text(c, const Offset(165, 126), distLabel, 9.5, both ? _mint : _legends);
-
-    // Top indicator: Split Dual-Hand VR label or Active VR Laser indicator
+    // 1. Top Status Pill: Active VR Laser or KS31 6-Axis VR
     final laserRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: const Offset(165, 62), width: 56, height: 20),
-      const Radius.circular(10),
+      Rect.fromCenter(center: const Offset(165, 36), width: 60, height: 18),
+      const Radius.circular(9),
     );
     if (laserActive) {
       c.drawRRect(
@@ -589,21 +696,122 @@ class _Diagram extends CustomPainter {
     );
     _text(
       c,
-      const Offset(165, 62),
-      laserActive ? (english ? 'LASER ON' : 'LÁSER ON') : 'KS31 VR',
-      8.5,
+      const Offset(165, 36),
+      laserActive ? (english ? 'LASER ON' : 'LÁSER ON') : '3D LÁSER',
+      8.0,
       laserActive ? const Color(0xff7efcff) : _legends,
-      spacing: 0.5,
+      spacing: 0.45,
     );
 
-    // Subtle hint showing both halves work independently
+    // 2. Holographic 3D VR Laser & Dual-IMU Target Radar (center = 165, 84)
+    const radarCenter = Offset(165, 84);
+    final radarBox = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: radarCenter, width: 54, height: 54),
+      const Radius.circular(10),
+    );
+    c.drawRRect(radarBox, Paint()..color = const Color(0xff091524));
+    c.drawRRect(
+      radarBox,
+      _line(
+        laserActive
+            ? const Color(0xff38f6ff)
+            : ((leftImuActive || rightImuActive)
+                  ? const Color(0xaa51f0cc)
+                  : const Color(0xff2b4059)),
+        laserActive ? 1.3 : 1.0,
+      ),
+    );
+    // Crosshair & concentric ring
+    c.drawLine(
+      const Offset(141, 84),
+      const Offset(189, 84),
+      _line(const Color(0x44607d9e), 0.8),
+    );
+    c.drawLine(
+      const Offset(165, 60),
+      const Offset(165, 108),
+      _line(const Color(0x44607d9e), 0.8),
+    );
+    c.drawCircle(radarCenter, 14, _line(const Color(0x3351f0cc), 0.8));
+
+    // Left Joy-Con 3D aim dot (violet/mint)
+    if (leftImuActive && leftConnected) {
+      final leftDot = _radarTargetPoint(leftLaserAim);
+      c.drawCircle(
+        leftDot,
+        5.5,
+        Paint()
+          ..color = const Color(0x55c084fc)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+      );
+      c.drawCircle(leftDot, 2.8, Paint()..color = const Color(0xffd8b4fe));
+      _text(
+        c,
+        leftDot + const Offset(0, -7),
+        'L',
+        6.5,
+        const Color(0xffe9d5ff),
+      );
+    }
+
+    // Right Joy-Con Laser / 3D aim reticle (bright cyan when laser active)
+    if ((rightImuActive && rightConnected) || laserActive) {
+      final rightDot = _radarTargetPoint(laserAim);
+      final dotColor = laserActive
+          ? const Color(0xff38f6ff)
+          : const Color(0xff51f0cc);
+      c.drawCircle(
+        rightDot,
+        laserActive ? 7.5 : 5.5,
+        Paint()
+          ..color = dotColor.withValues(alpha: laserActive ? 0.55 : 0.35)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      );
+      c.drawCircle(rightDot, laserActive ? 3.5 : 2.8, Paint()..color = dotColor);
+      if (laserActive) {
+        c.drawCircle(rightDot, 6.2, _line(const Color(0xffa5f3fc), 0.9));
+      }
+      _text(
+        c,
+        rightDot + const Offset(0, 7.5),
+        'R',
+        6.5,
+        laserActive ? const Color(0xff9cfcff) : _mint,
+      );
+    }
+
+    // 3. Wireless separation waves + live Distance Pill (center = 165, 142)
+    for (final dx in const [-16.0, 16.0]) {
+      final sign = dx < 0 ? -1.0 : 1.0;
+      c.drawArc(
+        Rect.fromCenter(center: Offset(165 + dx, 142), width: 14, height: 24),
+        sign < 0 ? -0.85 : math.pi - 0.85,
+        1.7,
+        false,
+        _line(beamColor, 1.2),
+      );
+    }
+    final distLabel = '${interControllerDistanceCm.round()} cm';
+    final distRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: const Offset(165, 142), width: 46, height: 19),
+      const Radius.circular(9.5),
+    );
+    c.drawRRect(distRect, Paint()..color = const Color(0xff0d1c2e));
+    c.drawRRect(distRect, _line(both ? _mint : _rim, 1.0));
+    _text(c, const Offset(165, 142), distLabel, 9.0, both ? _mint : _legends);
+
+    // 4. Bottom 6-axis Gyro + Accel active summary
+    final dualImu = leftImuActive && rightImuActive;
+    final anyAccel = leftHasAccel || rightHasAccel;
     _text(
       c,
-      const Offset(165, 196),
-      english ? 'SPLIT\nDUAL-HAND' : '2 MANDOS\nINDEP.',
-      7.5,
-      const Color(0xff6b84a0),
-      spacing: 0.6,
+      const Offset(165, 192),
+      dualImu
+          ? (anyAccel ? 'DUAL 6-EJES\nGIRO + ACEL' : 'DUAL IMU\nL + R ✓')
+          : (english ? 'SPLIT\nDUAL-HAND' : '2 MANDOS\nINDEP.'),
+      7.2,
+      dualImu ? _mint : const Color(0xff6b84a0),
+      spacing: 0.5,
     );
   }
 
@@ -746,10 +954,11 @@ class _Diagram extends CustomPainter {
     c.drawRRect(railRect, Paint()..color = const Color(0xff0b1320));
     c.drawRRect(railRect, _line(const Color(0xff3a506b), 0.9));
 
-    // Inner rail SL & SR tactile tabs + 4 blue status LEDs
-    _railButton(c, const Offset(203, 78), 'SL', pressed.contains('SL (Der)'));
+    // Inner rail SR (top) & SL (bottom) tactile tabs + 4 blue status LEDs
+    // (matches physical Joy-Con (R) & LinYuvo KS31 right rail orientation!)
+    _railButton(c, const Offset(203, 78), 'SR', pressed.contains('SR (Der)'));
     _railLeds(c, 204, rightConnected);
-    _railButton(c, const Offset(203, 174), 'SR', pressed.contains('SR (Der)'));
+    _railButton(c, const Offset(203, 174), 'SL', pressed.contains('SL (Der)'));
 
     // 3. Ergonomic Joy-Con (R) contoured shell (straight left rail, curved right grip)
     final outline = Path()
@@ -1029,18 +1238,35 @@ class _Diagram extends CustomPainter {
     Canvas c,
     Offset center,
     String label,
-    bool connected,
-  ) {
+    bool connected, {
+    bool imuActive = false,
+    bool hasAccel = false,
+    Offset accelTilt = Offset.zero,
+  }) {
     final dotColor = connected ? _mint : const Color(0xfff59e0b);
-    c.drawCircle(Offset(center.dx - 34, center.dy), 3.0, Paint()..color = dotColor);
+    c.drawCircle(Offset(center.dx - 44, center.dy), 3.0, Paint()..color = dotColor);
     _text(
       c,
-      Offset(center.dx + 3, center.dy),
+      Offset(center.dx + 2, center.dy),
       label,
-      9.0,
+      8.3,
       connected ? _white : const Color(0xff7f96af),
-      spacing: 0.9,
+      spacing: 0.7,
+      maxWidth: 82,
     );
+    // Mini gravity-bubble accelerometer indicator next to the badge
+    if (connected && (imuActive || hasAccel)) {
+      final bubbleCenter = Offset(center.dx + 48, center.dy);
+      c.drawCircle(bubbleCenter, 5.0, Paint()..color = const Color(0xff0b1625));
+      c.drawCircle(bubbleCenter, 5.0, _line(hasAccel ? _mint : _rim, 0.8));
+      final bx = accelTilt.isFinite ? accelTilt.dx.clamp(-1.0, 1.0) * 3.0 : 0.0;
+      final by = accelTilt.isFinite ? -accelTilt.dy.clamp(-1.0, 1.0) * 3.0 : 0.0;
+      c.drawCircle(
+        bubbleCenter + Offset(bx, by),
+        1.8,
+        Paint()..color = hasAccel ? const Color(0xff38f6ff) : _mint,
+      );
+    }
   }
 
   void _gamepad(Canvas c) {
@@ -1119,8 +1345,22 @@ class _Diagram extends CustomPainter {
       laserActive != oldDelegate.laserActive ||
       (interControllerDistanceCm - oldDelegate.interControllerDistanceCm).abs() >
           0.5 ||
+      (leftPitchRad - oldDelegate.leftPitchRad).abs() > 0.01 ||
+      (leftYawRad - oldDelegate.leftYawRad).abs() > 0.01 ||
       (leftRollRad - oldDelegate.leftRollRad).abs() > 0.01 ||
+      (rightPitchRad - oldDelegate.rightPitchRad).abs() > 0.01 ||
+      (rightYawRad - oldDelegate.rightYawRad).abs() > 0.01 ||
       (rightRollRad - oldDelegate.rightRollRad).abs() > 0.01 ||
+      leftMotionOffset != oldDelegate.leftMotionOffset ||
+      rightMotionOffset != oldDelegate.rightMotionOffset ||
+      leftAccelTilt != oldDelegate.leftAccelTilt ||
+      rightAccelTilt != oldDelegate.rightAccelTilt ||
+      leftImuActive != oldDelegate.leftImuActive ||
+      rightImuActive != oldDelegate.rightImuActive ||
+      leftHasAccel != oldDelegate.leftHasAccel ||
+      rightHasAccel != oldDelegate.rightHasAccel ||
+      laserAim != oldDelegate.laserAim ||
+      leftLaserAim != oldDelegate.leftLaserAim ||
       dual != oldDelegate.dual ||
       english != oldDelegate.english ||
       left != oldDelegate.left ||

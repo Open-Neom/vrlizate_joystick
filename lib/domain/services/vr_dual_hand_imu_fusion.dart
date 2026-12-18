@@ -15,13 +15,19 @@ class _SingleHandImuFilter {
   double rollRad = 0.0;
   double _yawZeroOffset = 0.0;
   double _pitchZeroOffset = 0.0;
+  double _gX = 0.0;
+  double _gY = 1.0;
+  double _gZ = 0.0;
+  double _accelMagnitudeG = 1.0;
   bool imuActive = false;
   bool hasAccelerometer = false;
   int sampleCount = 0;
 
   static const double _maxPitchRad = 1.35; // ~77 deg
   static const double _maxYawRad = 2.6; // ~149 deg before clamp
-  static const double _complementaryAlpha = 0.96;
+  static const double _complementaryAlpha = 0.94;
+  static const double _gravitySmoothAlpha = 0.82;
+  static const double _gravityEarth = 9.80665;
 
   void ingest({
     required double gyroX,
@@ -39,38 +45,71 @@ class _SingleHandImuFilter {
     imuActive = true;
     sampleCount++;
 
-    // Integrate 3-axis gyroscope rates (rad/s).
-    // Android InputDevice sensor convention on Nintendo Joy-Con / KS31:
-    // +X = pitch up, +Y = counter-clockwise yaw (left), +Z = roll.
-    pitchRad = (pitchRad + gyroX * dt).clamp(-_maxPitchRad, _maxPitchRad);
-    yawRad = (yawRad - gyroY * dt).clamp(-_maxYawRad, _maxYawRad);
-    rollRad = _wrapAngle(rollRad + gyroZ * dt);
-
-    // 6-axis complementary gravity stabilization (zero pitch/roll drift)
-    // whenever accelerometer magnitude is close to 1g (9.81 m/s²).
+    // Update smoothed unit gravity-up vector when accelerometer magnitude is
+    // near 1g (supports both SI m/s² [6.5..13.5] and raw G [0.65..1.35]).
+    double? accelPitch;
+    double? accelRoll;
     if (hasAccel) {
       hasAccelerometer = true;
       final norm = math.sqrt(
         accelX * accelX + accelY * accelY + accelZ * accelZ,
       );
-      if (norm >= 6.5 && norm <= 13.2) {
+      final isSiGravity = norm >= 6.5 && norm <= 13.5;
+      final isGUnit = norm >= 0.65 && norm <= 1.35;
+      if (isSiGravity || isGUnit) {
+        _accelMagnitudeG = isSiGravity ? (norm / _gravityEarth) : norm;
         final nx = accelX / norm;
         final ny = accelY / norm;
         final nz = accelZ / norm;
-        final accelPitch = math
-            .atan2(ny, math.sqrt(nx * nx + nz * nz))
-            .clamp(-_maxPitchRad, _maxPitchRad);
-        final accelRoll = math.atan2(-nx, nz);
-
         if (sampleCount == 1) {
-          pitchRad = accelPitch;
-          rollRad = accelRoll;
+          _gX = nx;
+          _gY = ny;
+          _gZ = nz;
         } else {
-          pitchRad =
-              _complementaryAlpha * pitchRad +
-              (1.0 - _complementaryAlpha) * accelPitch;
-          rollRad = _lerpAngle(rollRad, accelRoll, 1.0 - _complementaryAlpha);
+          final sx = _gravitySmoothAlpha * _gX + (1.0 - _gravitySmoothAlpha) * nx;
+          final sy = _gravitySmoothAlpha * _gY + (1.0 - _gravitySmoothAlpha) * ny;
+          final sz = _gravitySmoothAlpha * _gZ + (1.0 - _gravitySmoothAlpha) * nz;
+          final sn = math.sqrt(sx * sx + sy * sy + sz * sz);
+          if (sn > 1e-4) {
+            _gX = sx / sn;
+            _gY = sy / sn;
+            _gZ = sz / sn;
+          }
         }
+        // Canonical VR controller frame (+X right, +Y up, +Z back toward user):
+        // - Nose UP raises forward (-Z) toward sky -> nz < 0 -> +accelPitch
+        // - Rolling LEFT raises right edge (+X) toward sky -> nx > 0 -> -accelRoll
+        //   (matches Flutter Canvas rotate: negative = CCW/left, positive = CW/right)
+        accelPitch = math
+            .atan2(-nz, math.sqrt(nx * nx + ny * ny))
+            .clamp(-_maxPitchRad, _maxPitchRad);
+        accelRoll = math.atan2(-nx, math.sqrt(ny * ny + nz * nz));
+      } else if (norm > 0.05) {
+        _accelMagnitudeG = norm > 3.0 ? (norm / _gravityEarth) : norm;
+      }
+    }
+
+    // Integrate 3-axis gyroscope rates (rad/s) in canonical VR frame:
+    // - Pitch: +gyroX = nose UP.
+    // - World-horizontal Yaw: project gyro onto gravity-up axis (-omega · g_hat),
+    //   so turning the Joy-Con LEFT -> negative yaw and RIGHT -> positive yaw
+    //   identically whether held flat (0°), ergonomic (45°), or upright (90°)!
+    // - Roll: +gyroZ = CCW (left), so -gyroZ integrates clockwise/right roll.
+    final worldYawRateRight = -(gyroX * _gX + gyroY * _gY + gyroZ * _gZ);
+    pitchRad = (pitchRad + gyroX * dt).clamp(-_maxPitchRad, _maxPitchRad);
+    yawRad = (yawRad + worldYawRateRight * dt).clamp(-_maxYawRad, _maxYawRad);
+    rollRad = _wrapAngle(rollRad - gyroZ * dt);
+
+    // 6-axis complementary gravity stabilization (zero pitch/roll drift).
+    if (accelPitch != null && accelRoll != null) {
+      if (sampleCount == 1) {
+        pitchRad = accelPitch;
+        rollRad = accelRoll;
+      } else {
+        pitchRad =
+            _complementaryAlpha * pitchRad +
+            (1.0 - _complementaryAlpha) * accelPitch;
+        rollRad = _lerpAngle(rollRad, accelRoll, 1.0 - _complementaryAlpha);
       }
     }
   }
@@ -91,10 +130,17 @@ class _SingleHandImuFilter {
     rollRad = 0.0;
     _yawZeroOffset = 0.0;
     _pitchZeroOffset = 0.0;
+    _gX = 0.0;
+    _gY = 1.0;
+    _gZ = 0.0;
+    _accelMagnitudeG = 1.0;
     imuActive = false;
     hasAccelerometer = false;
     sampleCount = 0;
   }
+
+  vm.Vector3 get gravityVector => vm.Vector3(_gX, _gY, _gZ);
+  double get accelMagnitudeG => _accelMagnitudeG;
 
   vm.Quaternion buildQuaternion() {
     final q = vm.Quaternion.identity();
@@ -266,13 +312,18 @@ class VrDualHandImuFusion {
     required double sensitivity,
     required double rangeX,
     required double rangeY,
+    bool invertX = false,
     bool invertY = false,
   }) {
     final src = (hand == VrControllerHand.left && _left.imuActive)
         ? _left
         : (_right.imuActive ? _right : _left);
+    final dxSign = invertX ? -1.0 : 1.0;
     final dySign = invertY ? -1.0 : 1.0;
-    final lx = (src.relativeYawRad * sensitivity).clamp(-rangeX, rangeX);
+    final lx = (src.relativeYawRad * sensitivity * dxSign).clamp(
+      -rangeX,
+      rangeX,
+    );
     final ly = (src.relativePitchRad * sensitivity * dySign).clamp(
       -rangeY,
       rangeY,
@@ -314,6 +365,8 @@ class VrDualHandImuFusion {
         yawRad: _left.relativeYawRad,
         rollRad: _left.rollRad,
         headRelativePositionMeters: leftPos,
+        gravityVector: _left.gravityVector,
+        accelMagnitudeG: _left.accelMagnitudeG,
         imuActive: _left.imuActive,
         hasAccelerometer: _left.hasAccelerometer,
         sampleCount: _left.sampleCount,
@@ -325,6 +378,8 @@ class VrDualHandImuFusion {
         yawRad: _right.relativeYawRad,
         rollRad: _right.rollRad,
         headRelativePositionMeters: rightPos,
+        gravityVector: _right.gravityVector,
+        accelMagnitudeG: _right.accelMagnitudeG,
         imuActive: _right.imuActive,
         hasAccelerometer: _right.hasAccelerometer,
         sampleCount: _right.sampleCount,
