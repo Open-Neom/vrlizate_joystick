@@ -305,6 +305,18 @@ class VrDualHandImuFusion {
     _recomputeDistance();
   }
 
+  /// Recenters only [hand]'s yaw and pitch zero-offsets (preserving barrel roll
+  /// and the opposite hand's pose) so activating the 3D laser beam always starts
+  /// cleanly at the center `(0, 0)` of the viewer's field of view.
+  void recenterHand(VrControllerHand hand) {
+    if (hand == VrControllerHand.left) {
+      _left.recenter();
+    } else if (hand == VrControllerHand.right) {
+      _right.recenter();
+    }
+    _recomputeDistance();
+  }
+
   /// Calibrates the user's natural shoulder/resting inter-controller separation
   /// (`L3 + R3` chord). Uses live optical RGB ring distance when available;
   /// otherwise resets to the ergonomic default (`34 cm`) and recenters IMUs.

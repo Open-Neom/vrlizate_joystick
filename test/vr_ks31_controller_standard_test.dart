@@ -584,5 +584,224 @@ void main() {
       // Must stay upside-down (~±180°), NEVER snapped back to 0°!
       expect(fusion.snapshot().rightHand.rollDeg.abs(), greaterThan(165.0));
     });
+
+    test('Releasing Right stick while Left stick is held never copies Left stick into Look (zero stuck spinning)', () {
+      final arbiter = VrInputArbiter();
+      addTearDown(arbiter.dispose);
+      final driver = VrGamepadDriver();
+      arbiter.attachDriver(driver);
+      final spatial = VrSpatialInputState();
+      arbiter.addListener(spatial.handleEvent);
+
+      final mapper = VrMiniControllerMapper();
+      mapper.handleNativeEvent(
+        VrRawHardwareControllerEvent.tryParse({
+          'type': 'device',
+          'connected': true,
+          'deviceId': 22,
+          'deviceName': 'Joy-Con (R)',
+          'vendorId': 0x057E,
+          'productId': 0x2007,
+          'isSplitPair': true,
+          'leftHandConnected': true,
+          'rightHandConnected': true,
+          'hasLeftStick': true,
+          'hasRightStick': true,
+          'hasGyroscope': true,
+        })!,
+        driver: driver,
+      );
+
+      // 1. Move BOTH Left and Right sticks simultaneously.
+      mapper.handleNativeEvent(
+        const VrRawHardwareControllerEvent.motion(
+          deviceId: 21,
+          deviceName: 'Joy-Con (L)',
+          hand: VrControllerHand.left,
+          axisX: 0.90,
+          axisY: 0.85,
+          hasRightStick: false,
+        ),
+        driver: driver,
+      );
+      mapper.handleNativeEvent(
+        const VrRawHardwareControllerEvent.motion(
+          deviceId: 22,
+          deviceName: 'Joy-Con (R)',
+          hand: VrControllerHand.right,
+          axisX: 0.90, // even if an older packet carried Left's axisX
+          axisY: 0.85,
+          rightX: -0.75,
+          rightY: 0.30,
+          hasRightStick: true,
+        ),
+        driver: driver,
+      );
+      expect(spatial.moveX, closeTo(0.90, 1e-4));
+      expect(spatial.lookX, closeTo(-0.75, 1e-4));
+
+      // 2. Release Right stick to (0, 0) while Left stick is STILL held!
+      mapper.handleNativeEvent(
+        const VrRawHardwareControllerEvent.motion(
+          deviceId: 22,
+          deviceName: 'Joy-Con (R)',
+          hand: VrControllerHand.right,
+          axisX: 0.90,
+          axisY: 0.85,
+          rightX: 0.0,
+          rightY: 0.0,
+          hasRightStick: true,
+        ),
+        driver: driver,
+      );
+      // Right look MUST stop immediately at 0.0 while Left keeps walking cleanly!
+      expect(mapper.lookX, 0.0);
+      expect(mapper.lookY, 0.0);
+      expect(spatial.lookX, 0.0);
+      expect(spatial.lookY, 0.0);
+      expect(spatial.moveX, closeTo(0.90, 1e-4));
+      expect(spatial.moveY, closeTo(0.85, 1e-4));
+
+      // 3. Release Left stick to (0, 0) -> EVERYTHING is cleanly at zero!
+      mapper.handleNativeEvent(
+        const VrRawHardwareControllerEvent.motion(
+          deviceId: 21,
+          deviceName: 'Joy-Con (L)',
+          hand: VrControllerHand.left,
+          axisX: 0.0,
+          axisY: 0.0,
+          hasRightStick: false,
+        ),
+        driver: driver,
+      );
+      expect(mapper.stickX, 0.0);
+      expect(mapper.stickY, 0.0);
+      expect(mapper.lookX, 0.0);
+      expect(mapper.lookY, 0.0);
+      expect(spatial.moveX, 0.0);
+      expect(spatial.moveY, 0.0);
+      expect(spatial.lookX, 0.0);
+      expect(spatial.lookY, 0.0);
+    });
+
+    test('Activating 3D laser via ZR always starts dead-center (0, 0) and tracks fresh wrist motion from center', () {
+      var now = DateTime(2026, 12, 18, 15, 0, 0);
+      final arbiter = VrInputArbiter();
+      addTearDown(arbiter.dispose);
+      final driver = VrGamepadDriver();
+      arbiter.attachDriver(driver);
+
+      final mapper = VrMiniControllerMapper(clock: () => now);
+      mapper.handleNativeEvent(
+        VrRawHardwareControllerEvent.tryParse({
+          'type': 'device',
+          'connected': true,
+          'deviceId': 19,
+          'deviceName': 'Joy-Con (R)',
+          'vendorId': 0x057E,
+          'productId': 0x2007,
+          'isSplitPair': true,
+          'leftHandConnected': true,
+          'rightHandConnected': true,
+          'hasGyroscope': true,
+          'hasDualImu': true,
+        })!,
+        driver: driver,
+      );
+
+      // Wave right hand far off to the side & up BEFORE pressing ZR.
+      for (var i = 0; i < 20; i++) {
+        mapper.handleNativeEvent(
+          const VrRawHardwareControllerEvent.gyro(
+            deviceId: 20,
+            deviceName: 'Joy-Con (R) IMU',
+            vendorId: 0x057E,
+            productId: 0x2007,
+            hand: VrControllerHand.right,
+            gyroX: 1.5,
+            gyroY: -2.0,
+            gyroZ: 0.0,
+            accelX: 0.0,
+            accelY: 9.81,
+            accelZ: 0.0,
+            hasAccel: true,
+            dtSeconds: 0.03,
+          ),
+          driver: driver,
+        );
+      }
+
+      // Press ZR -> 3D laser MUST start dead-center (0.0, 0.0)!
+      mapper.handleNativeEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 19,
+          hand: VrControllerHand.right,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          keyCode: 105,
+          pressed: true,
+        ),
+        driver: driver,
+      );
+      expect(mapper.isPointerActive, isTrue);
+      expect(mapper.laserX, 0.0);
+      expect(mapper.laserY, 0.0);
+
+      // Move right wrist right (-gyroY) while holding ZR -> moves smoothly right from center.
+      for (var i = 0; i < 8; i++) {
+        mapper.handleNativeEvent(
+          const VrRawHardwareControllerEvent.gyro(
+            deviceId: 20,
+            deviceName: 'Joy-Con (R) IMU',
+            vendorId: 0x057E,
+            productId: 0x2007,
+            hand: VrControllerHand.right,
+            gyroX: 0.0,
+            gyroY: -1.5,
+            gyroZ: 0.0,
+            accelX: 0.0,
+            accelY: 9.81,
+            accelZ: 0.0,
+            hasAccel: true,
+            dtSeconds: 0.03,
+          ),
+          driver: driver,
+        );
+      }
+      expect(mapper.laserX, greaterThan(0.15));
+
+      // Release ZR after 500 ms, wave hand again, press ZR again -> starts dead-center (0, 0) again!
+      now = now.add(const Duration(milliseconds: 500));
+      mapper.handleNativeEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 19,
+          hand: VrControllerHand.right,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          keyCode: 105,
+          pressed: false,
+        ),
+        driver: driver,
+      );
+      expect(mapper.isPointerActive, isFalse);
+      expect(mapper.laserX, 0.0);
+      expect(mapper.laserY, 0.0);
+
+      now = now.add(const Duration(milliseconds: 500));
+      mapper.handleNativeEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 19,
+          hand: VrControllerHand.right,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          keyCode: 105,
+          pressed: true,
+        ),
+        driver: driver,
+      );
+      expect(mapper.isPointerActive, isTrue);
+      expect(mapper.laserX, 0.0);
+      expect(mapper.laserY, 0.0);
+    });
   });
 }

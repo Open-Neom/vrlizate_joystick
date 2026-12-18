@@ -124,6 +124,7 @@ class VrMiniControllerMapper {
   // Official LinYuvo KS31 Dual-Hand spatial & ergonomic state.
   bool _laserHeld = false;
   bool _laserLatched = false;
+  bool _pendingLaserCenterOnFirstImu = false;
   DateTime? _lastRightBumperPressAt;
   final VrControllerHand _laserHand = VrControllerHand.right;
   bool _leftGripHeld = false;
@@ -232,6 +233,7 @@ class VrMiniControllerMapper {
     _airMousePrimaryDown = _airMouseSecondaryDown = false;
     _walkShiftHeld = _walkShiftMoved = false;
     _laserHeld = _laserLatched = false;
+    _pendingLaserCenterOnFirstImu = false;
     _lastRightBumperPressAt = null;
     _leftGripHeld = _rightGripHeld = _sprintHeld = _l3Held = _r3Held = false;
     _dpadKeyUp = _dpadKeyDown = _dpadKeyLeft = _dpadKeyRight = false;
@@ -301,6 +303,19 @@ class VrMiniControllerMapper {
       }
       if (!dev.isConnected) {
         reset(driver: driver);
+      } else if (dev.isSplitPair) {
+        // If one half of a split pair dropped while its stick was deflected,
+        // neutralize that half immediately so movement/look never stays stuck.
+        if (!dev.leftHandConnected &&
+            (_analogX != 0.0 || _analogY != 0.0 || _stickX != 0.0 || _stickY != 0.0)) {
+          _analogX = _analogY = _hatX = _hatY = _analogLTrigger = 0.0;
+          _recomputeAxes(driver: driver, rawLabel: 'IZQ DESCONECTADO');
+        }
+        if (!dev.rightHandConnected &&
+            (_rightStickX != 0.0 || _rightStickY != 0.0 || _lookX != 0.0 || _lookY != 0.0)) {
+          _rightStickX = _rightStickY = _analogRTrigger = 0.0;
+          _recomputeRightStick(driver: driver);
+        }
       }
       _settings.reportDetectedController(dev);
       _publishTelemetry(
@@ -376,13 +391,25 @@ class VrMiniControllerMapper {
       }
 
       if (hand == VrControllerHand.right) {
-        final rx = event.rightX.abs() >= event.axisX.abs()
-            ? event.rightX
-            : event.axisX;
-        final ry = event.rightY.abs() >= event.axisY.abs()
-            ? event.rightY
-            : event.axisY;
-        final rt = math.max(event.rTrigger, event.lTrigger);
+        // When native Android sets `hasRightStick: true`, ALWAYS read rightX/Y
+        // and rTrigger directly — never fall back to axisX/axisY/lTrigger, which
+        // would copy a held Left stick into Right look on release and spin!
+        final double rx;
+        final double ry;
+        final double rt;
+        if (event.hasRightStick) {
+          rx = event.rightX;
+          ry = event.rightY;
+          rt = event.rTrigger;
+        } else {
+          rx = event.rightX.abs() >= event.axisX.abs()
+              ? event.rightX
+              : event.axisX;
+          ry = event.rightY.abs() >= event.axisY.abs()
+              ? event.rightY
+              : event.axisY;
+          rt = math.max(event.rTrigger, event.lTrigger);
+        }
         _ensureDetectedUpgrade(
           deviceId: event.deviceId,
           name: event.deviceName,
@@ -739,26 +766,48 @@ class VrMiniControllerMapper {
 
   void _syncSplitLaserActivation({required VrGamepadDriver? driver}) {
     final cfg = config;
+    final wasActive = _pointerActive;
     final active =
         cfg.useGyroPointer &&
         (!cfg.splitHoldRForLaser || _laserHeld || _laserLatched);
     if (active) {
-      final aim = dualHandFusion.computeLaserOffset(
-        hand: _laserHand,
-        sensitivity: cfg.gyroSensitivity,
-        rangeX: cfg.pointerRangeX,
-        rangeY: cfg.pointerRangeY,
-        invertX: cfg.invertX,
-        invertY: cfg.invertY,
-      );
-      _laserX = aim.laserX;
-      _laserY = aim.laserY;
+      final primaryLaserHand =
+          dualHandFusion.rightImuActive ? _laserHand : VrControllerHand.left;
+      if (!wasActive) {
+        // Always start every new 3D laser activation dead-center (0, 0) right
+        // in front of the user, then track wrist motion smoothly from there.
+        final laserImuReady = primaryLaserHand == VrControllerHand.right
+            ? dualHandFusion.rightImuActive
+            : dualHandFusion.leftImuActive;
+        if (laserImuReady) {
+          dualHandFusion.recenterHand(primaryLaserHand);
+          _pendingLaserCenterOnFirstImu = false;
+        } else {
+          _pendingLaserCenterOnFirstImu = true;
+        }
+        _laserX = 0.0;
+        _laserY = 0.0;
+      } else {
+        final aim = dualHandFusion.computeLaserOffset(
+          hand: primaryLaserHand,
+          sensitivity: cfg.gyroSensitivity,
+          rangeX: cfg.pointerRangeX,
+          rangeY: cfg.pointerRangeY,
+          invertX: cfg.invertX,
+          invertY: cfg.invertY,
+        );
+        _laserX = aim.laserX;
+        _laserY = aim.laserY;
+      }
       _pointerActive = true;
       _gyroPointerActive = true;
       driver?.updatePointer(_laserX, _laserY, active: true);
     } else {
       _pointerActive = false;
       _gyroPointerActive = false;
+      _pendingLaserCenterOnFirstImu = false;
+      _laserX = 0.0;
+      _laserY = 0.0;
       driver?.updatePointer(0.0, 0.0, active: false);
     }
   }
@@ -924,6 +973,10 @@ class VrMiniControllerMapper {
           dualHandFusion.rightImuActive ? _laserHand : VrControllerHand.left;
 
       if (laserAllowed && effectiveHand == primaryLaserHand) {
+        if (!_pointerActive || _pendingLaserCenterOnFirstImu) {
+          dualHandFusion.recenterHand(primaryLaserHand);
+          _pendingLaserCenterOnFirstImu = false;
+        }
         final aim = dualHandFusion.computeLaserOffset(
           hand: primaryLaserHand,
           sensitivity: cfg.gyroSensitivity,
@@ -940,6 +993,9 @@ class VrMiniControllerMapper {
       } else if (!laserAllowed && _gyroPointerActive) {
         _pointerActive = false;
         _gyroPointerActive = false;
+        _pendingLaserCenterOnFirstImu = false;
+        _laserX = 0.0;
+        _laserY = 0.0;
         driver?.updatePointer(0.0, 0.0, active: false);
       }
 
