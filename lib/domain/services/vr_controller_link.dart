@@ -25,3 +25,10 @@ abstract interface class VrCompactGamepadCapableLink {
 abstract interface class VrCompactGamepadAckSink {
   void acknowledgeCompactGamepadSequence(int sequence);
 }
+
+/// Optional, lossy path for camera metadata. A failed send must fall back to
+/// the normal control path at its own cadence, never at the UDP rate.
+abstract interface class VrFastVisionLink {
+  bool get supportsFastVision;
+  bool trySendVision(Map<String, Object?> payload);
+}

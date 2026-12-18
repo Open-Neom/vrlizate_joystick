@@ -12,7 +12,7 @@ import 'package:vrlizate/vrlizate.dart'
     show
         ControllerHand,
         VrCompactMudraSample,
-        VrEMudraCameraRole,
+        VrVMudraCameraRole,
         VrHandLandmarks21,
         VrHandLandmarks21GestureExt,
         VrHandPosture,
@@ -34,7 +34,8 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   VrJoystickCameraVisionService({
     @visibleForTesting int Function()? monotonicMicroseconds,
     @visibleForTesting VrVisionInferenceClient? inferenceClient,
-  }) : _inferenceClient = inferenceClient ?? VrVisionInferenceClient() {
+  }) : _inferenceClient =
+           inferenceClient ?? VrVisionInferenceClient(compactHandLandmarks: true) {
     _nowMicroseconds =
         monotonicMicroseconds ?? () => _clock.elapsedMicroseconds;
   }
@@ -45,6 +46,28 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   static const Duration _ultrasonicTimeout = Duration(seconds: 2);
   final Stopwatch _clock = Stopwatch()..start();
   late final int Function() _nowMicroseconds;
+  ({int hostSent, int localReceived})? _handAnchor;
+
+  /// Use a mode request already sent over this link to bound capture time.
+  /// The host sent its request *before* the phone saw it, so adding the
+  /// phone's elapsed interval gives a lower bound in the host's timebase.
+  /// Never compare raw Stopwatch values from different devices.
+  void noteVisorClock(int? hostSentUs) {
+    if (hostSentUs == null) {
+      _handAnchor = null;
+      return;
+    }
+    final received = _nowMicroseconds();
+    final old = _handAnchor;
+    // Within one refresh window keep the tighter bound. Periodically
+    // rebase so clock drift cannot keep a bad offset indefinitely.
+    if (old == null ||
+        received - old.localReceived >= 30000000 ||
+        hostSentUs - old.hostSent >= received - old.localReceived) {
+      _handAnchor = (hostSent: hostSentUs, localReceived: received);
+    }
+  }
+
   static const MethodChannel _ultrasonicChannel = MethodChannel(
     VrJoystickConstants.ultrasonicSonarChannelName,
   );
@@ -67,6 +90,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   bool _desktopOffloadPaused = false;
   bool _wantsCameraRunning = false;
   int _cameraGeneration = 0;
+  int _streamGeneration = -1;
   Future<void> _cameraOperation = Future<void>.value();
   bool _autoMultiplexLenses = false;
   String _activeRole = VrJoystickConstants.cameraRoleRear;
@@ -89,9 +113,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   bool _cameraBudgetStatusInFlight = false;
   final VrVisionInferenceClient _inferenceClient;
   final VrBodyPoseGate _bodyPoseGate = VrBodyPoseGate();
-  final VrVisionInferenceBudget _inferenceBudget = VrVisionInferenceBudget();
-  final VrVisionInferenceBudget _handInferenceBudget =
-      VrVisionInferenceBudget.handTracking();
+  final _schedule = VrVisionInferenceSchedule();
   bool _bodyDetectionEnabled = false;
   bool _handDetectionEnabled = false;
   bool _bodyUnavailable = false;
@@ -250,7 +272,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       hasFreshBodySample ? _bodyRawLandmarkCount : 0;
   int get bodyStableFrames => hasFreshBodySample ? _bodyStableFrames : 0;
   String get bodyGateReason => _bodyGateReason;
-  double get bodyInferenceMaxHz => _inferenceBudget.effectiveMaxHz;
+  double get bodyInferenceMaxHz => _schedule.sceneMaxHz;
   int? get bodyThermalStatus => _bodyThermalStatus;
   int? get bodyRetryAfterMs => _bodyRetryAfterMs;
   double? get bodyDisplacementU => bodyPresent ? _bodyDisplacementU : null;
@@ -280,7 +302,9 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     if (_disposed || _handDetectionEnabled == enabled) return;
     _handDetectionEnabled = enabled;
     _handUnavailable = false;
-    _handInferenceBudget.reset();
+    _bodyEpoch++;
+    _inferenceClient.cancelPendingResults();
+    _schedule.reset();
     if (!enabled) {
       _clearMlHands();
     }
@@ -434,7 +458,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     _inferenceClient.cancelPendingResults();
     _bodyStatus = status;
     _bodyPoseGate.reset();
-    _inferenceBudget.reset();
+    _schedule.reset();
     _bodyGateReason = 'no_pose';
     _bodyRawLandmarkCount = 0;
     _bodyStableFrames = 0;
@@ -698,18 +722,28 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     final resolution = (_bodyDetectionEnabled || _handDetectionEnabled)
         ? ResolutionPreset.medium
         : ResolutionPreset.low;
-    final desiredIntervalMs =
-        (_handDetectionEnabled && !_bodyDetectionEnabled) ? 45 : 140;
+    // A 45 ms gate discards every second frame at 24 Hz (41.67 ms).
+    // Leave room for cameras that negotiate 30 Hz instead of 24 Hz.
+    final desiredIntervalMs = !_handDetectionEnabled
+        ? 140
+        : _bodyDetectionEnabled
+        ? 66
+        : 33;
+    final requestedFps = _handDetectionEnabled ? 24 : 12;
     if (_controller?.description.name == selected.name &&
         _controller?.resolutionPreset == resolution &&
+        _controller?.mediaSettings.fps == requestedFps &&
         isCameraStreaming) {
       await VrCameraAnalysisBudget.configure(
         _controller!,
         intervalMs: desiredIntervalMs,
       );
+      // The old listener remains installed when only the analysis mode changes.
+      if (_canOpen(generation)) _streamGeneration = generation;
       return;
     }
     _invalidateBody(_bodyDetectionEnabled ? 'waiting_for_frame' : 'disabled');
+    _clearMlHands();
     final previous = _controller;
     _controller = null;
     if (!_disposed) notifyListeners();
@@ -720,7 +754,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       selected,
       resolution,
       enableAudio: false,
-      fps: _handDetectionEnabled ? 24 : 12,
+      fps: requestedFps,
       imageFormatGroup: ImageFormatGroup.yuv420,
     );
     try {
@@ -745,8 +779,9 @@ class VrJoystickCameraVisionService extends ChangeNotifier
         await _releaseController(controller);
         return;
       }
+      _streamGeneration = generation;
       await controller.startImageStream((image) {
-        if (_canOpen(generation) && identical(_controller, controller)) {
+        if (_canOpen(_streamGeneration) && identical(_controller, controller)) {
           unawaited(
             _maybeAnalyzeBody(
               image,
@@ -916,15 +951,23 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     required DeviceOrientation orientation,
   }) async {
     final wantPose = _bodyDetectionEnabled && !_bodyUnavailable;
-    final wantHands = _handDetectionEnabled && !_handUnavailable;
+    final wantHands =
+        _handDetectionEnabled &&
+        !_handUnavailable &&
+        _inferenceClient.supportsHandDetection;
     if (_disposed || _suspended || (!wantPose && !wantHands)) {
       return;
     }
-    final budget = (wantHands && !wantPose)
-        ? _handInferenceBudget
-        : _inferenceBudget;
     final now = _nowMicroseconds();
-    if (_inferenceClient.isBusy || !budget.tryStart(now)) {
+    final request = _inferenceClient.isBusy
+        ? null
+        : _schedule.tryStart(
+            now,
+            hands: wantHands,
+            pose: wantPose,
+            marker: false,
+          );
+    if (request == null) {
       _inferenceFramesDropped++;
       return;
     }
@@ -938,23 +981,36 @@ class VrJoystickCameraVisionService extends ChangeNotifier
         orientation: orientation,
         sourceId: sourceId,
         sequence: ++_inferenceSequence,
-        detectPose: wantPose,
+        detectPose: request.pose,
         detectMarker: false,
-        detectHands: wantHands,
+        detectHands: request.hands,
       );
       if (_disposed || _suspended || epoch != _bodyEpoch) return;
-      _bodyRoundTripMs = (_clock.elapsedMicroseconds - startedAt) / 1000;
-      if (wantPose) {
-        _acceptBodyResult(result, sourceId, now);
+      int? retryMs;
+      if (result['status'] == 'thermal_backoff') {
+        final raw = result['retryAfterMs'];
+        retryMs = raw is num && raw.isFinite
+            ? raw.toInt().clamp(2000, 60000)
+            : 2000;
+        _schedule.deferFor(_nowMicroseconds(), retryAfterUs: retryMs * 1000);
       }
-      if (wantHands) {
+      if (request.pose || (wantPose && retryMs != null)) {
+        _bodyRoundTripMs = (_clock.elapsedMicroseconds - startedAt) / 1000;
+        _acceptBodyResult(result, sourceId, now, retryMs: retryMs);
+      }
+      if (request.hands) {
         _acceptHandResult(result, now);
       }
     } finally {
-      budget.recordCompletion(
+      // An empty capture is forwarded to clear the visor's old hands, but
+      // should switch the camera back to the lower search cadence.
+      _schedule.recordCompletion(
         startedUs: now,
         finishedUs: _nowMicroseconds(),
-        confirmedBody: bodyPresent || hasFreshMlHandSample,
+        handPresent:
+            _lastMlHandSampleUs == now &&
+            (_mlLeftHandConfidence > 0 || _mlRightHandConfidence > 0),
+        bodyOrMarkerPresent: bodyPresent,
       );
     }
     if (!kReleaseMode && now - _lastBodyMetricsLogUs >= 5000000) {
@@ -963,7 +1019,8 @@ class VrJoystickCameraVisionService extends ChangeNotifier
         '[JoystickInference] source=$sourceId status=$bodyStatus '
         'sequence=$_inferenceSequence joints=${bodyLandmarks.length} '
         'raw=$bodyRawLandmarkCount accepted=$bodyPresent reason=$bodyGateReason '
-        'intervalUs=${_inferenceBudget.intervalUs} '
+        'intervalUs=${_schedule.sceneIntervalUs} '
+        'handMaxHz=${_schedule.handMaxHz.toStringAsFixed(1)} '
         'inferenceMs=$_bodyInferenceMs totalMs=$_bodyRoundTripMs '
         'dropped=$_inferenceFramesDropped',
       );
@@ -974,14 +1031,6 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   void _acceptHandResult(Map<String, dynamic> result, int capturedAtUs) {
     final status = result['status'];
     if (status == 'thermal_backoff') {
-      final rawRetry = result['retryAfterMs'];
-      final retryMs = rawRetry is num && rawRetry.isFinite
-          ? rawRetry.toInt().clamp(2000, 60000)
-          : 2000;
-      _handInferenceBudget.deferFor(
-        _nowMicroseconds(),
-        retryAfterUs: retryMs * 1000,
-      );
       _clearMlHands();
       return;
     }
@@ -1040,7 +1089,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       _mlLeftHandOpenness = gesture.openness;
       _mlLeftMudraWire = VrCompactMudraSample.fromLandmarks21(
         hand: ControllerHand.left,
-        cameraRole: VrEMudraCameraRole.joystickUpward,
+        cameraRole: VrVMudraCameraRole.joystickUpward,
         landmarks21Normalized: left.landmarks,
         worldLandmarks21: left.worldLandmarks,
         confidence: _mlLeftHandConfidence,
@@ -1072,7 +1121,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       _mlRightHandOpenness = gesture.openness;
       _mlRightMudraWire = VrCompactMudraSample.fromLandmarks21(
         hand: ControllerHand.right,
-        cameraRole: VrEMudraCameraRole.joystickUpward,
+        cameraRole: VrVMudraCameraRole.joystickUpward,
         landmarks21Normalized: right.landmarks,
         worldLandmarks21: right.worldLandmarks,
         confidence: _mlRightHandConfidence,
@@ -1104,8 +1153,9 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   void _acceptBodyResult(
     Map<String, dynamic> result,
     String sourceId,
-    int capturedAt,
-  ) {
+    int capturedAt, {
+    required int? retryMs,
+  }) {
     final status = result['status'];
     _bodySourceId = sourceId;
     _bodyThermalStatus = null;
@@ -1124,21 +1174,14 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       _bodyStableFrames = 0;
       if (status == 'thermal_backoff') {
         final thermal = result['thermalStatus'];
-        final rawRetry = result['retryAfterMs'];
         _bodyThermalStatus = thermal is int && thermal >= 0 && thermal <= 6
             ? thermal
             : null;
-        _bodyRetryAfterMs = rawRetry is num && rawRetry.isFinite
-            ? rawRetry.toInt().clamp(2000, 60000)
-            : 2000;
+        _bodyRetryAfterMs = retryMs;
         _bodyRoundTripMs = null; // A refused request did not execute inference.
         _bodyDisplacementU = null;
         _bodyDisplacementV = null;
         _bodyJointDisplacement = null;
-        _inferenceBudget.deferFor(
-          _nowMicroseconds(),
-          retryAfterUs: _bodyRetryAfterMs! * 1000,
-        );
       }
       return;
     }
@@ -1605,6 +1648,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
         : hasFreshFrontCameraSample
         ? _lastFrontFrameUs
         : null;
+    final anchor = _handAnchor;
     final effectiveRightU = mlHandsActive ? _mlRightHandU : _handU;
     final effectiveRightV = mlHandsActive ? _mlRightHandV : _handV;
     final effectiveRightConf = mlHandsActive
@@ -1618,6 +1662,12 @@ class VrJoystickCameraVisionService extends ChangeNotifier
           : _round3(metricRange),
       'rangeSource': metricRange == null ? null : 'calibrated_acoustic_echo',
       VrJoystickConstants.fieldHandFrameUs: handFrameUs,
+      if (handFrameUs != null) ...{
+        VrJoystickConstants.fieldHandAgeUs: _nowMicroseconds() - handFrameUs,
+        if (anchor != null)
+          VrJoystickConstants.fieldHandCaptureFloorUs:
+              anchor.hostSent + (handFrameUs - anchor.localReceived),
+      },
       'opticalEstimated': !mlHandsActive,
       'opticalSource': mlHandsActive
           ? 'mediapipe_hand_21'

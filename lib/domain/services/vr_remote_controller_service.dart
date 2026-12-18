@@ -140,7 +140,12 @@ class VrRemoteControllerService {
     return base64UrlEncode(List<int>.generate(24, (_) => random.nextInt(256)));
   }
 
-  final VrRemotePosePredictor _posePredictor = VrRemotePosePredictor();
+  // Link quality is already smoothed per RTT sample. Smoothing per pose would
+  // make the prediction horizon dependent on controller Hz and linger on BLE.
+  final VrRemotePosePredictor _posePredictor = VrRemotePosePredictor(
+    latencySmoothing: 1,
+  );
+  int _appliedRttUs = 0;
   final vm.Quaternion _predictedOrientation = vm.Quaternion.identity();
 
   RemoteControllerState _latestState = RemoteControllerState(
@@ -484,6 +489,7 @@ class VrRemoteControllerService {
         leftMudraWire: src.leftMudraWire,
         handTrackingSource: src.handTrackingSource,
         handFrameRevision: src.handFrameRevision,
+        handAgeClock: src.handAgeClock,
         visorU: src.visorU,
         visorV: src.visorV,
         visorWidth: src.visorWidth,
@@ -557,6 +563,7 @@ class VrRemoteControllerService {
             leftMudraWire: next.leftMudraWire,
             handTrackingSource: next.handTrackingSource,
             handFrameRevision: next.handFrameRevision,
+            handAgeClock: next.handAgeClock,
           );
         }
       }
@@ -637,7 +644,8 @@ class VrRemoteControllerService {
         controllerVisible: false,
       );
       if (!active && !_disposed) {
-        _stateController.add(_latestState);
+        // A released hardware button must also clear the raw menu stream.
+        _publishState(_latestState);
       }
     }
     if (wasConnected != isConnected && !_disposed) {
@@ -999,7 +1007,12 @@ class VrRemoteControllerService {
     if (client == null || _disposed) return;
     _lastModeSentUs = _nowUs;
     try {
-      client.add(jsonEncode(_modeRequest.toJson()));
+      client.add(
+        jsonEncode({
+          ..._modeRequest.toJson(),
+          VrJoystickConstants.fieldHostClockUs: _lastModeSentUs,
+        }),
+      );
     } catch (_) {
       _disconnectClient(
         client,
@@ -1020,6 +1033,7 @@ class VrRemoteControllerService {
   /// Native controllers provide angular velocity for prediction. Browser
   /// controllers remain compatible and fall back to the received pose.
   bool predictOrientationTo(vm.Quaternion out) {
+    _syncPredictorLatencyFromLink();
     if (!_posePredictor.predictTo(_predictedOrientation)) return false;
     out.setFrom(_predictedOrientation);
     return true;
@@ -1241,6 +1255,7 @@ class VrRemoteControllerService {
     _ensureInputWatchdog();
     _lastSequence = null;
     _lastHandCaptureUs = null;
+    _legacyHandAnchor = null;
     _lastLegacyHandFields = null;
     _wireFormat = null;
     _fallbackSequence = 0;
@@ -1252,7 +1267,7 @@ class VrRemoteControllerService {
     _heldCaptionAckRevision = null;
     _modeControlSupported = false;
     _lastModeSentUs = null;
-    _invalidateHandFrame();
+    _resetPeerVision();
     _releaseInputs(controllerVisible: true);
     if (previous == null) _connectionController.add(true);
     if (previous != null) {
@@ -1388,6 +1403,7 @@ class VrRemoteControllerService {
               leftMudraWire: _latchedLeftMudraWire,
               handTrackingSource: _latchedHandTrackingSource,
               handFrameRevision: _handFrameRevision,
+              handAgeClock: _handAgeClock,
               orientation: _predictedOrientation.clone(),
               angularVelocity: pose.angularVelocity,
               isTriggerPressed: trigger,
@@ -1774,6 +1790,7 @@ class VrRemoteControllerService {
             leftMudraWire: _latchedLeftMudraWire,
             handTrackingSource: _latchedHandTrackingSource,
             handFrameRevision: _handFrameRevision,
+            handAgeClock: _handAgeClock,
             visorU: _latchedVisorU,
             visorV: _latchedVisorV,
             visorWidth: _latchedVisorWidth,
@@ -1838,7 +1855,9 @@ class VrRemoteControllerService {
   String? _latchedHandTrackingSource;
   int _handFrameRevision = 0;
   int? _lastHandCaptureUs;
-  int? _lastHandReceivedUs;
+  int? _lastHandLocalCaptureUs;
+  int Function()? _handAgeClock;
+  ({int remote, int local})? _legacyHandAnchor;
   List<Object?>? _lastLegacyHandFields;
   static const _handFreshnessUs = 750000;
   double? _latchedVisorU;
@@ -1880,6 +1899,7 @@ class VrRemoteControllerService {
         finiteNum(VrJoystickConstants.fieldVisorWidth) ?? _latchedVisorWidth;
     final role = json[VrJoystickConstants.fieldJoystickCameraRole];
     if (role is String && role.isNotEmpty) {
+      if (_latchedJoystickCameraRole != role) _latchedJoystickMiniFrame = null;
       _latchedJoystickCameraRole = role;
     }
     final frame = json[VrJoystickConstants.fieldJoystickMiniFrame];
@@ -1889,14 +1909,16 @@ class VrRemoteControllerService {
   }
 
   void _expireHandFrame(int now) {
-    final received = _lastHandReceivedUs;
-    if (received != null && now - received > _handFreshnessUs) {
+    final captured = _lastHandLocalCaptureUs;
+    if (captured != null && now - captured > _handFreshnessUs) {
       _invalidateHandFrame();
       _emitWithLatchedPassthrough();
     }
   }
 
   void _ingestHandFrame(Map<String, dynamic> json) {
+    final now = _nowUs;
+    var captured = now;
     final framed = json.containsKey(VrJoystickConstants.fieldHandFrameUs);
     if (framed) {
       final stamp = json[VrJoystickConstants.fieldHandFrameUs];
@@ -1904,16 +1926,62 @@ class VrRemoteControllerService {
         _invalidateHandFrame();
         return;
       }
-      if (stamp is! int || stamp < 0) return;
+      const limit = VrJoystickConstants.maxSafeJsRevision;
+      if (stamp is! int || stamp < 0 || stamp > limit) return;
       final previous = _lastHandCaptureUs;
       if (previous != null && stamp < previous) return;
       // The camera heuristic can arrive before ML finishes on the same frame.
       final upgradesHeuristic =
-          _lastHandReceivedUs != null &&
+          _lastHandLocalCaptureUs != null &&
           _latchedHandTrackingSource != 'mediapipe_21' &&
           json[VrJoystickConstants.fieldHandSource] == 'mediapipe_21';
       if (stamp == previous && !upgradesHeuristic) return;
+      final age = json[VrJoystickConstants.fieldHandAgeUs];
+      final rawFloor = json[VrJoystickConstants.fieldHandCaptureFloorUs];
+      if (age != null || rawFloor != null) {
+        if (age is! int || age < 0 || age > limit) return;
+        if (rawFloor != null && rawFloor is! int) return;
+        final floor = rawFloor as int?;
+        if (floor != null && floor < -limit) return;
+        // Only clock-capable peers need a refresh. Recover after a slow
+        // initial handshake without adding an ACK or ping to every frame.
+        final lastSync = _lastModeSentUs;
+        final uncertain = floor == null ||
+            floor > now ||
+            (now - floor >= 250000 && age < 250000);
+        if (lastSync != null &&
+            now - lastSync >= (uncertain ? 2000000 : 30000000)) {
+          _sendControllerMode();
+          if (_client == null) return;
+        }
+        if (floor == null) {
+          // The first camera frame may beat the mode handshake. It can
+          // position the hand, but its transit time cannot authorize a click.
+          captured = now - math.max(age, 250000);
+        } else {
+          if (floor > now) return;
+          // Floor includes the outward handshake leg, hence errs early.
+          // Never shorten time already spent waiting for ML / transmission.
+          captured = math.min(floor, now - age);
+        }
+      } else {
+        // Legacy senders lack the mode echo. Only excess delay relative to
+        // the fastest arrival is observable. Their first frame has no anchor.
+        final base = _legacyHandAnchor;
+        if (base != null) {
+          captured = math.min(now, base.local + (stamp - base.remote));
+        }
+        if (captured == now) _legacyHandAnchor = (remote: stamp, local: now);
+      }
+      if (stamp == previous) {
+        // A late refinement must retain the original capture bound.
+        captured = math.min(captured, _lastHandLocalCaptureUs!);
+      }
       _lastHandCaptureUs = stamp;
+      if (now - captured > _handFreshnessUs) {
+        _invalidateHandFrame();
+        return;
+      }
     } else if (!json.containsKey(VrJoystickConstants.fieldHandConfidence) &&
         !json.containsKey(VrJoystickConstants.fieldLeftHandConfidence) &&
         !json.containsKey(VrJoystickConstants.fieldHandSource) &&
@@ -1952,14 +2020,19 @@ class VrRemoteControllerService {
       if (listEquals(_lastLegacyHandFields, fields)) return;
       _lastLegacyHandFields = fields;
     }
-    _lastHandReceivedUs = _nowUs;
+    _lastHandLocalCaptureUs = captured;
+    // Capture the per-frame value, not the evolving latch. Queued listeners
+    // must still read this frame's age even after the next one has arrived.
+    final localCapture = captured;
+    _handAgeClock = () => _nowUs - localCapture;
     _handFrameRevision++;
     _replaceHandSnapshot(json);
   }
 
   void _invalidateHandFrame() {
-    if (_lastHandReceivedUs == null) return;
-    _lastHandReceivedUs = null;
+    if (_lastHandLocalCaptureUs == null) return;
+    _lastHandLocalCaptureUs = null;
+    _handAgeClock = null;
     _handFrameRevision++;
     _replaceHandSnapshot(const {});
   }
@@ -2104,6 +2177,7 @@ class VrRemoteControllerService {
       leftMudraWire: _latchedLeftMudraWire,
       handTrackingSource: _latchedHandTrackingSource,
       handFrameRevision: _handFrameRevision,
+      handAgeClock: _handAgeClock,
       visorU: _latchedVisorU,
       visorV: _latchedVisorV,
       visorWidth: _latchedVisorWidth,
@@ -2116,14 +2190,16 @@ class VrRemoteControllerService {
 
   void _syncPredictorLatencyFromLink() {
     final link = _client;
-    if (link is VrObservableControllerLink) {
-      final oneWayMs = link.linkQualityListenable.value.oneWayEstimateMs;
-      if (oneWayMs != null && oneWayMs.isFinite && oneWayMs > 0) {
-        _posePredictor.updateLatency(
-          Duration(microseconds: (oneWayMs * 1000.0).round().clamp(2000, 45000)),
-        );
-      }
-    }
+    final quality = link is VrObservableControllerLink
+        ? link.linkQualityListenable.value
+        : null;
+    final rtt = quality?.rttMs ?? (quality?.oneWayEstimateMs ?? 0) * 2;
+    final us = rtt.isFinite && rtt > 0
+        ? (rtt.clamp(0.0, 90.0) * 1000).round()
+        : 0;
+    if (us == _appliedRttUs) return;
+    _posePredictor.updateLatency(Duration(microseconds: us));
+    _appliedRttUs = us;
   }
 
   void _ingestCompactGamepadFrame(VrCompactGamepadFrame f, int now) {
@@ -2256,6 +2332,7 @@ class VrRemoteControllerService {
       leftMudraWire: _latchedLeftMudraWire,
       handTrackingSource: _latchedHandTrackingSource,
       handFrameRevision: _handFrameRevision,
+      handAgeClock: _handAgeClock,
       visorU: _latchedVisorU,
       visorV: _latchedVisorV,
       visorWidth: _latchedVisorWidth,
@@ -2369,9 +2446,21 @@ class VrRemoteControllerService {
     unawaited(_closeLink(socket, closeCode, closeReason));
     _lastStateReceivedUs = null;
     _lastAcceptedStateUs = null;
-    _invalidateHandFrame();
+    _resetPeerVision();
     _releaseInputs();
     if (!_disposed) _connectionController.add(false);
+  }
+
+  // Clear on peer boundaries, not on an input watchdog for the same peer.
+  void _resetPeerVision() {
+    _invalidateHandFrame();
+    _latchedLeftFootU = _latchedLeftFootV = null;
+    _latchedRightFootU = _latchedRightFootV = null;
+    _latchedFeetConfidence = null;
+    _latchedVisorU = _latchedVisorV = _latchedVisorWidth = null;
+    _latchedJoystickCameraRole = _latchedJoystickMiniFrame = null;
+    _hasRangeTelemetry = true;
+    _latchedRangeMeters = null;
   }
 
   void _releaseInputs({bool? controllerVisible}) {
@@ -2415,6 +2504,7 @@ class VrRemoteControllerService {
       leftMudraWire: _latchedLeftMudraWire,
       handTrackingSource: _latchedHandTrackingSource,
       handFrameRevision: _handFrameRevision,
+      handAgeClock: _handAgeClock,
       visorU: _latchedVisorU,
       visorV: _latchedVisorV,
       visorWidth: _latchedVisorWidth,

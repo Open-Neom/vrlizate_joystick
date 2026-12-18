@@ -100,9 +100,15 @@ class RemoteControllerState {
   final String? rightMudraWire;
   final String? leftMudraWire;
   final String? handTrackingSource;
+
   /// Receiver-owned revision shared by every controller update for a capture.
   /// Zero means that this receiver has not published a hand observation yet.
   final int handFrameRevision;
+
+  /// Evaluate on consumption, so queuing a state on the UI thread cannot
+  /// renew an old optical capture. Null for unclocked local input.
+  final int Function()? handAgeClock;
+  int? get handFrameAgeUs => handAgeClock?.call();
   final double? visorU;
   final double? visorV;
   final double? visorWidth;
@@ -182,6 +188,7 @@ class RemoteControllerState {
     this.leftMudraWire,
     this.handTrackingSource,
     this.handFrameRevision = 0,
+    this.handAgeClock,
     this.visorU,
     this.visorV,
     this.visorWidth,

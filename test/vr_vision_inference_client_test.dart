@@ -79,6 +79,31 @@ void main() {
     detectMarker: true,
   );
 
+  test('Android clients opt in to compact hand coordinates', () async {
+    Map? args;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      args = call.arguments as Map;
+      return {'status': 'ok', 'hands': []};
+    });
+    for (final compact in [false, true]) {
+      final custom = VrVisionInferenceClient(compactHandLandmarks: compact);
+      addTearDown(custom.dispose);
+      for (final hands in [false, true]) {
+        await custom.analyzeFrame(
+          paddedFrame(),
+          camera: back,
+          orientation: DeviceOrientation.landscapeLeft,
+          sourceId: 'front',
+          sequence: 8,
+          detectPose: false,
+          detectMarker: true,
+          detectHands: hands,
+        );
+        expect(args!['compactHandLandmarks'], compact && hands ? true : null);
+      }
+    }
+  });
+
   test(
     'packs independent padded Y U V planes as NV21 and sends real metadata',
     () async {
@@ -291,6 +316,66 @@ void main() {
           'bytesPerRow': 6,
         },
       ],
+    );
+
+    test('a QR-only backend skips all hand-only NV12 transfers', () async {
+      final methods = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        if (call.method == 'capabilities') {
+          return {'supportsNv12Planes': true, 'imageAlreadyOriented': true};
+        }
+        final args = call.arguments as Map;
+        expect(args['detectMarker'], isTrue);
+        expect(args.containsKey('detectHands'), isFalse);
+        return {'status': 'ok'};
+      });
+      Future<Map<String, dynamic>> request({bool marker = false}) =>
+          client.analyzeFrame(
+            nv12Frame(),
+            camera: back,
+            orientation: DeviceOrientation.landscapeLeft,
+            sourceId: 'ipad:0',
+            sequence: 9,
+            detectPose: false,
+            detectMarker: marker,
+            detectHands: true,
+          );
+      expect(client.supportsHandDetection, isTrue);
+      expect((await request())['reason'], 'hand_backend_unavailable');
+      expect(client.supportsHandDetection, isFalse);
+      expect((await request(marker: true))['status'], 'ok');
+      expect((await request())['status'], 'unavailable');
+      expect(methods, ['capabilities', 'analyzeNv12']);
+    });
+
+    test(
+      'an NV12 backend advertising hands receives hand-only frames',
+      () async {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'capabilities') {
+            return {
+              'supportsNv12Planes': true,
+              'imageAlreadyOriented': true,
+              'supportsHands': true,
+            };
+          }
+          expect(call.method, 'analyzeNv12');
+          expect((call.arguments as Map)['detectHands'], isTrue);
+          return {'status': 'ok', 'hands': []};
+        });
+        final result = await client.analyzeFrame(
+          nv12Frame(),
+          camera: front,
+          orientation: DeviceOrientation.landscapeLeft,
+          sourceId: 'ipad:1',
+          sequence: 10,
+          detectPose: false,
+          detectHands: true,
+        );
+        expect(client.supportsHandDetection, isTrue);
+        expect(result['hands'], isEmpty);
+      },
     );
 
     test(

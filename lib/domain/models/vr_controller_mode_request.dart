@@ -15,6 +15,7 @@ class VrControllerModeRequest {
     required this.revision,
     this.actions = const {},
     this.horizontalLook = false,
+    this.hostClockUs,
   });
 
   static const String type = VrJoystickConstants.controllerModeType;
@@ -30,6 +31,9 @@ class VrControllerModeRequest {
 
   final RemoteControllerMode mode;
   final int revision;
+
+  /// Monotonic visor stamp on this mode request. Older peers omit it.
+  final int? hostClockUs;
 
   /// Whether the experience needs horizontal right-stick look (e.g. Doom).
   /// New hosts opt in explicitly; parsing an older host's absent field keeps
@@ -62,6 +66,8 @@ class VrControllerModeRequest {
       VrJoystickConstants.fieldVersion: version,
       VrJoystickConstants.fieldMode: mode.name,
       VrJoystickConstants.fieldRevision: revision,
+      if (hostClockUs != null)
+        VrJoystickConstants.fieldHostClockUs: hostClockUs!,
       VrJoystickConstants.fieldHorizontalLook: horizontalLook,
       if (clean.isNotEmpty) VrJoystickConstants.fieldActions: clean,
     };
@@ -111,6 +117,7 @@ class VrControllerModeRequest {
           value[VrJoystickConstants.fieldHorizontalLook] is! bool) {
         return null;
       }
+      final clock = value[VrJoystickConstants.fieldHostClockUs];
       final mode = switch (value[VrJoystickConstants.fieldMode]) {
         VrJoystickConstants.modeJoystick => RemoteControllerMode.joystick,
         VrJoystickConstants.modeDriving => RemoteControllerMode.driving,
@@ -122,6 +129,9 @@ class VrControllerModeRequest {
           : VrControllerModeRequest(
               mode: mode,
               revision: revision,
+              hostClockUs: clock is int && clock >= 0 && clock <= maxRevision
+                  ? clock
+                  : null,
               actions: sanitizeActions(value[VrJoystickConstants.fieldActions]),
               horizontalLook:
                   value[VrJoystickConstants.fieldHorizontalLook] as bool? ??

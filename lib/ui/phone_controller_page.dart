@@ -1671,10 +1671,13 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         return;
       }
       _socket = socket;
+      _lastVisionTelemetryUs = 0;
+      _lastMiniFrameVisionUs = 0;
       _socketTarget = target;
       _socketGeneration = generation;
       _attachLinkQuality(socket);
       _hostModeSession.reset();
+      _visionService.noteVisorClock(null);
       _effectivePassthroughRevision = -1;
       _desktopBridgeRevision = -1;
       _desktopBridge = null;
@@ -2118,7 +2121,10 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     }
     final hadHostRequest = _hostModeSession.revision != null;
     final previousHostMode = _lastHostMode;
-    final request = _hostModeSession.accept(data);
+    final request = _hostModeSession.accept(
+      data,
+      onClock: _visionService.noteVisorClock,
+    );
     if (request == null) return;
     _lastHostMode = request.mode;
     if (hadHostRequest &&
@@ -2258,6 +2264,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     unawaited(_closeLink(socket));
     _socketGeneration = 0;
     _hostModeSession.reset();
+    _visionService.noteVisorClock(null);
     _lastHostMode = null;
     _hostActions = const {};
     _desktopBridge = null;
@@ -2530,8 +2537,16 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     final fastHands =
         _visionService.handDetectionEnabled ||
         _visionService.hasFreshMlHandSample;
+    final fastLink =
+        fastHands &&
+            _showsBluetooth &&
+            ws is VrFastVisionLink &&
+            (ws as VrFastVisionLink).supportsFastVision
+        ? ws as VrFastVisionLink
+        : null;
+    const bleHandsUs = 420000;
     final minIntervalUs = fastHands
-        ? (_showsBluetooth ? 420000 : 65000)
+        ? (_showsBluetooth && fastLink == null ? bleHandsUs : 65000)
         : (_showsBluetooth ? 1500000 : 500000);
     if (nowUs - _lastVisionTelemetryUs < minIntervalUs) return;
     final includeMini =
@@ -2540,10 +2555,17 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       includeMiniFrame: includeMini,
     );
     if (payloadMap == null) return;
-    _lastVisionTelemetryUs = nowUs;
-    if (includeMini) _lastMiniFrameVisionUs = nowUs;
     try {
+      if (fastLink != null) {
+        if (fastLink.trySendVision(payloadMap)) {
+          _lastVisionTelemetryUs = nowUs;
+          return;
+        }
+        if (nowUs - _lastVisionTelemetryUs < bleHandsUs) return;
+      }
       ws.add(jsonEncode(payloadMap));
+      _lastVisionTelemetryUs = nowUs;
+      if (includeMini) _lastMiniFrameVisionUs = nowUs;
     } catch (_) {
       _onDisconnected(ws);
     }

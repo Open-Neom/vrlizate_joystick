@@ -93,13 +93,72 @@ class VrVisionInferenceBudget {
     );
   }
 
-  void reset() {
+  void reset({bool keepThermalPause = false}) {
     _epoch++;
-    _nextStartUs = null;
+    if (!keepThermalPause) {
+      _deferredUntilUs = null;
+      _deferredIntervalUs = null;
+    }
+    _nextStartUs = _deferredUntilUs;
     _costEmaUs = 0;
-    _lastIntervalUs = null;
-    _deferredUntilUs = null;
-    _deferredIntervalUs = null;
+    _lastIntervalUs = _deferredIntervalUs;
     // Keep activeStartedUs until its real completion: reset is not cancellation.
+  }
+}
+
+/// One camera, one native request at a time. Body and QR can join an admitted
+/// hand frame when due, without slowing all hand observations to their cadence.
+class VrVisionInferenceSchedule {
+  final _hands = VrVisionInferenceBudget.handTracking();
+  final _scene = VrVisionInferenceBudget();
+  bool _mixed = false;
+
+  int get sceneIntervalUs => _scene.intervalUs;
+  double get sceneMaxHz => _scene.effectiveMaxHz;
+  double get handMaxHz => _hands.effectiveMaxHz;
+
+  ({bool hands, bool pose, bool marker})? tryStart(
+    int nowUs, {
+    required bool hands,
+    required bool pose,
+    required bool marker,
+  }) {
+    if (_hands.isInFlight || _scene.isInFlight) return null;
+    if (hands && !_hands.tryStart(nowUs)) return null;
+    final sceneDue = (pose || marker) && _scene.tryStart(nowUs);
+    if (!hands && !sceneDue) return null;
+    _mixed = hands && (pose || marker);
+    return (hands: hands, pose: sceneDue && pose, marker: sceneDue && marker);
+  }
+
+  void recordCompletion({
+    required int startedUs,
+    required int finishedUs,
+    required bool handPresent,
+    required bool bodyOrMarkerPresent,
+  }) {
+    // Use the 66 ms hand search interval as the floor in mixed mode. Both
+    // budgets account for the cost of a joint request, only when admitted.
+    _hands.recordCompletion(
+      startedUs: startedUs,
+      finishedUs: finishedUs,
+      confirmedBody: handPresent && !_mixed,
+    );
+    _scene.recordCompletion(
+      startedUs: startedUs,
+      finishedUs: finishedUs,
+      confirmedBody: bodyOrMarkerPresent,
+    );
+  }
+
+  void deferFor(int nowUs, {required int retryAfterUs}) {
+    _hands.deferFor(nowUs, retryAfterUs: retryAfterUs);
+    _scene.deferFor(nowUs, retryAfterUs: retryAfterUs);
+  }
+
+  void reset() {
+    // Toggling a detector must not bypass a thermal refusal.
+    _hands.reset(keepThermalPause: true);
+    _scene.reset(keepThermalPause: true);
   }
 }

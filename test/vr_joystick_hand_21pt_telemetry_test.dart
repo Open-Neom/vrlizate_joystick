@@ -42,8 +42,12 @@ class _CameraLink implements VrControllerLink {
   @override
   bool get isOpen => !incoming.isClosed;
 
+  VrControllerModeRequest? mode;
+
   @override
-  void add(Object data) {}
+  void add(Object data) {
+    mode = VrControllerModeRequest.tryParse(data) ?? mode;
+  }
 
   Future<void> send(Map<String, Object?> packet) async {
     incoming.add(jsonEncode(packet));
@@ -131,6 +135,182 @@ void main() {
       );
     },
   );
+  test(
+    'hand clock bounds inference, link and listener delay across independent epochs',
+    () async {
+      var host = 3000000;
+      var phone = 80000000;
+      final receiver = VrRemoteControllerService(
+        sessionToken: 'hands',
+        nowMicroseconds: () => host,
+      );
+      final vision = VrJoystickCameraVisionService(
+        monotonicMicroseconds: () => phone,
+      );
+      addTearDown(receiver.dispose);
+      addTearDown(vision.dispose);
+      final link = _CameraLink();
+      expect(
+        receiver.attachControllerLink(link, sessionToken: 'hands'),
+        isTrue,
+      );
+      expect(link.mode!.hostClockUs, host);
+      void advance(int elapsed) {
+        host += elapsed;
+        phone += elapsed;
+      }
+
+      advance(4000);
+      vision.noteVisorClock(link.mode!.hostClockUs);
+      await vision.setHandDetectionEnabled(true);
+
+      Map<String, Object?> capture(int processingUs) {
+        final captured = phone;
+        advance(processingUs);
+        vision.ingestHandResultForTesting({
+          'status': 'ok',
+          'handsStatus': 'ok',
+          'hands': [
+            {
+              'handedness': 'right',
+              'score': .97,
+              'landmarks': _nativeLandmarks(
+                cx: .7,
+                cy: .52,
+                palmSpan: .18,
+                pinchTipIdx: 8,
+              ),
+            },
+          ],
+        }, capturedAtUs: captured);
+        return vision.buildVisionTelemetryPayload(includeMiniFrame: false)!;
+      }
+
+      final first = capture(80000);
+      expect(first[VrJoystickConstants.fieldHandAgeUs], 80000);
+      advance(16000);
+      await link.send(first);
+      final old = receiver.latestState;
+      expect(old.handFrameAgeUs, 100000);
+      expect(old.rightHandPinchStrength, greaterThan(.8));
+      final delayed = capture(40000);
+      advance(310000);
+      await link.send(delayed);
+      final next = receiver.latestState;
+      expect(next.handFrameAgeUs, 354000);
+      expect(old.handFrameAgeUs, 450000);
+      advance(12000);
+      await link.send(delayed);
+      expect(receiver.latestState.handFrameRevision, next.handFrameRevision);
+      expect(receiver.latestState.handFrameAgeUs, 366000);
+
+      // A malformed future reference must not poison the next valid stamp.
+      final fresh = capture(10000);
+      await link.send({
+        ...fresh,
+        VrJoystickConstants.fieldHandCaptureFloorUs: host + 1,
+      });
+      expect(receiver.latestState.handFrameRevision, next.handFrameRevision);
+      await link.send(fresh);
+      expect(receiver.latestState.handFrameAgeUs, 14000);
+      vision.noteVisorClock(null);
+      final unanchored = capture(5000);
+      expect(
+        unanchored.containsKey(VrJoystickConstants.fieldHandCaptureFloorUs),
+        isFalse,
+      );
+      await link.send(unanchored);
+      expect(receiver.latestState.handFrameAgeUs, greaterThanOrEqualTo(250000));
+    },
+  );
+
+  test('a slow handshake refreshes without changing controller mode', () async {
+    var host = 5000000;
+    var phone = 100000;
+    final receiver = VrRemoteControllerService(
+      sessionToken: 'hands',
+      nowMicroseconds: () => host,
+    );
+    final vision = VrJoystickCameraVisionService(
+      monotonicMicroseconds: () => phone,
+    );
+    final session = VrControllerModeSession();
+    addTearDown(receiver.dispose);
+    addTearDown(vision.dispose);
+    final link = _CameraLink();
+    expect(receiver.attachControllerLink(link, sessionToken: 'hands'), isTrue);
+    void advance(int us) {
+      host += us;
+      phone += us;
+    }
+
+    advance(350000);
+    expect(
+      session.accept(link.mode!.toJson(), onClock: vision.noteVisorClock),
+      isNotNull,
+    );
+    final original = session.revision;
+    Future<void> send() async {
+      vision.ingestSyntheticMiniFrame(Uint8List(24 * 18), role: 'front');
+      final frame = vision.buildVisionTelemetryPayload(
+        includeMiniFrame: false,
+      )!;
+      advance(10000);
+      await link.send(frame);
+    }
+
+    advance(2000000);
+    await send();
+    expect(receiver.latestState.handFrameAgeUs, 360000);
+    expect(link.mode!.hostClockUs, host);
+    advance(5000);
+    expect(
+      session.accept(link.mode!.toJson(), onClock: vision.noteVisorClock),
+      isNull,
+    );
+    expect(session.revision, original);
+    advance(90000);
+    await send();
+    expect(receiver.latestState.handFrameAgeUs, 15000);
+  });
+
+  test(
+    'legacy framed peers bound excess delay and keep the original age on ML refinement',
+    () async {
+      var now = 3000000;
+      final receiver = VrRemoteControllerService(
+        sessionToken: 'hands',
+        nowMicroseconds: () => now,
+      );
+      addTearDown(receiver.dispose);
+      final link = _CameraLink();
+      expect(
+        receiver.attachControllerLink(link, sessionToken: 'hands'),
+        isTrue,
+      );
+      const coarse = {
+        'type': VrJoystickConstants.visionTelemetryMessageType,
+        'handFrameUs': 1000000,
+        'handConfidence': .3,
+        'handSrc': 'heuristic_edges_chroma',
+      };
+      await link.send(coarse);
+      now += 270000;
+      await link.send({...coarse, 'handSrc': 'mediapipe_21'});
+      expect(receiver.latestState.handFrameAgeUs, 270000);
+      now += 40000;
+      await link.send({...coarse, 'handFrameUs': 1040000});
+      expect(receiver.latestState.handFrameAgeUs, 270000);
+      final newLink = _CameraLink();
+      expect(
+        receiver.attachControllerLink(newLink, sessionToken: 'hands'),
+        isTrue,
+      );
+      await newLink.send({...coarse, 'handFrameUs': 42});
+      expect(receiver.latestState.handFrameAgeUs, 0);
+    },
+  );
+
   test(
     'capture revisions survive stick input and clear missing hands',
     () async {

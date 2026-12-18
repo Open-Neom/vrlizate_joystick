@@ -12,11 +12,16 @@ import 'package:flutter/services.dart';
 class VrVisionInferenceClient {
   VrVisionInferenceClient({
     MethodChannel? channel,
+    this.compactHandLandmarks = false,
     @visibleForTesting int Function()? monotonicMicroseconds,
   }) : _channel = channel ?? const MethodChannel('vrlizate/vision_inference') {
     _nowMicroseconds =
         monotonicMicroseconds ?? () => _clock.elapsedMicroseconds;
   }
+
+  /// Ask supported Android plugins for 21 XYZ triples in a Float32List per
+  /// coordinate space. Older plugins keep returning their coordinate maps.
+  final bool compactHandLandmarks;
 
   final MethodChannel _channel;
   bool _busy = false;
@@ -24,6 +29,7 @@ class VrVisionInferenceClient {
   int _epoch = 0;
   bool? _supportsYuv420Planes;
   bool? _supportsNv12Planes;
+  bool _supportsHandDetection = true;
   bool _imageAlreadyOriented = false;
   final Stopwatch _clock = Stopwatch()..start();
   late final int Function() _nowMicroseconds;
@@ -31,6 +37,10 @@ class VrVisionInferenceClient {
   int? _thermalStatus;
 
   bool get isBusy => _busy;
+
+  /// Optimistic until the first NV12 frame negotiates native capabilities.
+  /// Android retains the existing fallback for older camera plugins.
+  bool get supportsHandDetection => _supportsHandDetection;
 
   /// Invalidates pending output without opening a slot for a second request.
   void cancelPendingResults() {
@@ -136,9 +146,15 @@ class VrVisionInferenceClient {
           _supportsYuv420Planes = capabilities?['supportsYuv420Planes'] == true;
           _supportsNv12Planes = capabilities?['supportsNv12Planes'] == true;
           _imageAlreadyOriented = capabilities?['imageAlreadyOriented'] == true;
+          if (iosNv12) {
+            _supportsHandDetection =
+                capabilities?['supportsHands'] == true ||
+                capabilities?['handsBundled'] == true;
+          }
         } catch (_) {
           _supportsYuv420Planes = false;
           _supportsNv12Planes = false;
+          if (iosNv12) _supportsHandDetection = false;
         }
       }
       if (_disposed || epoch != _epoch) return {'status': 'cancelled'};
@@ -146,6 +162,12 @@ class VrVisionInferenceClient {
       // layout. An older/missing iOS backend remains explicitly unavailable.
       if (iosNv12 && (_supportsNv12Planes != true || !_imageAlreadyOriented)) {
         return {'status': 'unavailable', 'reason': 'nv12_backend_unavailable'};
+      }
+      // Older Apple Vision plugins reject a request with neither pose nor QR.
+      // Do not send camera planes for unsupported hand-only frames.
+      final requestHands = detectHands && _supportsHandDetection;
+      if (detectHands && !requestHands && !detectPose && !detectMarker) {
+        return {'status': 'unavailable', 'reason': 'hand_backend_unavailable'};
       }
       final nativePlanes = canUseNativePlanes && _supportsYuv420Planes == true;
       final Uint8List? bytes = nativePlanes || iosNv12
@@ -185,7 +207,12 @@ class VrVisionInferenceClient {
           'captureSequence': sequence,
           'detectPose': detectPose,
           'detectMarker': detectMarker,
-          if (detectHands) 'detectHands': true,
+          if (requestHands) 'detectHands': true,
+          if (requestHands &&
+              compactHandLandmarks &&
+              !kIsWeb &&
+              defaultTargetPlatform == TargetPlatform.android)
+            'compactHandLandmarks': true,
           if (iosNv12)
             'mirrored': camera.lensDirection == CameraLensDirection.front,
         },

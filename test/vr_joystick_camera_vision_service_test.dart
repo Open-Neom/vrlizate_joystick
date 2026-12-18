@@ -363,8 +363,10 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     late Map<String, dynamic> response;
     late int calls;
+    final requests = <Map<dynamic, dynamic>>[];
     setUp(() {
       calls = 0;
+      requests.clear();
       response = {
         'status': 'ok',
         'inferenceMs': 12.0,
@@ -389,6 +391,7 @@ void main() {
           return {'supportsYuv420Planes': false};
         }
         calls++;
+        requests.add(call.arguments as Map);
         return response;
       });
     });
@@ -405,6 +408,74 @@ void main() {
       ),
       camera: camera,
       orientation: DeviceOrientation.portraitUp,
+    );
+
+    test(
+      'empty hand packets clear telemetry and restore search cadence',
+      () async {
+        await service.setHandDetectionEnabled(true);
+        response = {
+          'status': 'ok',
+          'handsStatus': 'ok',
+          'hands': [
+            {
+              'handedness': 'right',
+              'score': .95,
+              'landmarks': [
+                for (var i = 0; i < 21; i++)
+                  {'x': .4 + .01 * (i % 4), 'y': .55 - .01 * i, 'z': 0.0},
+              ],
+            },
+          ],
+        };
+        await frame();
+        expect(service.mlRightHandConfidence, greaterThan(0));
+        response['hands'] = [];
+        nowUs = 41667;
+        await frame();
+        expect(calls, 2);
+        expect(service.hasFreshMlHandSample, isTrue);
+        expect(service.mlRightHandConfidence, 0);
+        nowUs = 83333;
+        await frame();
+        expect(calls, 2);
+        nowUs = 125000;
+        await frame();
+        expect(calls, 3);
+      },
+    );
+
+    test(
+      'mixed hand frames preserve body gate and honor a global thermal pause',
+      () async {
+        await service.setBodyDetectionEnabled(true);
+        await service.setHandDetectionEnabled(true);
+        response['hands'] = [];
+        response['handsStatus'] = 'ok';
+        for (final start in [0, 1000000, 2000000]) {
+          nowUs = start;
+          await frame();
+          expect(requests.last['detectPose'], isTrue);
+          nowUs += 84000;
+          await frame();
+          expect(requests.last['detectHands'], isTrue);
+          expect(requests.last['detectPose'], isFalse);
+        }
+        expect(calls, 6);
+        expect(service.bodyPresent, isTrue);
+        expect(service.bodyStableFrames, 3);
+        // Thermal refusal on a hand-only request applies to body and hands.
+        nowUs = 2168000;
+        response = {'status': 'thermal_backoff', 'retryAfterMs': 3000};
+        await frame();
+        expect(service.bodyStatus, 'thermal_backoff');
+        expect(service.hasFreshMlHandSample, isFalse);
+        expect(service.bodyPresent, isFalse);
+        await service.setHandDetectionEnabled(false);
+        nowUs = 3000000;
+        await frame();
+        expect(calls, 7);
+      },
     );
 
     test(

@@ -2,6 +2,67 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vrlizate_joystick/domain/services/vr_vision_inference_budget.dart';
 
 void main() {
+  test('mixed requests keep one slot and match 15 Hz hand input', () {
+    final schedule = VrVisionInferenceSchedule();
+    int frames = 0, heavy = 0;
+    for (var i = 0; i < 300; i++) {
+      final us = (i * 1000000 / 30).round();
+      final request = schedule.tryStart(
+        us,
+        hands: true,
+        pose: true,
+        marker: true,
+      );
+      if (request == null) continue;
+      expect(request.hands, isTrue);
+      expect(request.pose, request.marker);
+      frames++;
+      if (request.pose) heavy++;
+      expect(
+        schedule.tryStart(us + 1, hands: false, pose: true, marker: false),
+        isNull,
+      );
+      schedule.recordCompletion(
+        startedUs: us,
+        finishedUs: us + (request.pose ? 35000 : 10000),
+        handPresent: true,
+        bodyOrMarkerPresent: true,
+      );
+    }
+    expect(frames, 150);
+    expect(heavy, 19);
+  });
+
+  test('slow joint requests and heat constrain both detector clocks', () {
+    final schedule = VrVisionInferenceSchedule();
+    bool start(int us) =>
+        schedule.tryStart(us, hands: true, pose: true, marker: false) != null;
+    expect(start(0), isTrue);
+    schedule.recordCompletion(
+      startedUs: 0,
+      finishedUs: 80000,
+      handPresent: true,
+      bodyOrMarkerPresent: true,
+    );
+    expect(start(100000), isFalse);
+    expect(start(133333), isTrue);
+    schedule.deferFor(140000, retryAfterUs: 3000000);
+    schedule.reset();
+    expect(start(3140000), isFalse); // Still in flight.
+    schedule.recordCompletion(
+      startedUs: 133333,
+      finishedUs: 140000,
+      handPresent: false,
+      bodyOrMarkerPresent: false,
+    );
+    expect(start(3139999), isFalse);
+    expect(
+      schedule.tryStart(3139999, hands: false, pose: true, marker: false),
+      isNull,
+    );
+    expect(start(3140000), isTrue);
+  });
+
   test('thermal defer survives completion and exceeds normal cadence', () {
     final budget = VrVisionInferenceBudget();
     budget.tryStart(0);

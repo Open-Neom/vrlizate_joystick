@@ -1,0 +1,687 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../../utils/enums/vr_hardware_controller_kind.dart';
+import '../models/vr_verified_controller_profile.dart';
+import 'vr_mini_controller_settings.dart';
+
+/// Event kind produced by the native Android `VrHardwareControllerPlugin`.
+enum VrRawHardwareEventKind { motion, key, gyro, airMouse, device, reset }
+
+/// Structured raw hardware controller event forwarded from native Android
+/// `onGenericMotionEvent` (dual sticks, triggers, air-mouse deltas),
+/// `dispatchKeyEvent` (gamepad buttons), `InputDevice.sensorManager` (6-axis
+/// controller gyroscope on API 31+), or `InputManager.InputDeviceListener`.
+@immutable
+class VrRawHardwareControllerEvent {
+  /// Window focus or the active HID device was lost, possibly before key-up.
+  const VrRawHardwareControllerEvent.reset({
+    this.deviceId,
+    this.deviceName,
+    this.hand = VrControllerHand.none,
+  }) : kind = VrRawHardwareEventKind.reset,
+       relative = false,
+       keyCode = null,
+       keyLabel = null,
+       pressed = false,
+       repeatCount = 0,
+       hasMouseSource = false,
+       axisX = 0.0,
+       axisY = 0.0,
+       rightX = 0.0,
+       rightY = 0.0,
+       hatX = 0.0,
+       hatY = 0.0,
+       lTrigger = 0.0,
+       rTrigger = 0.0,
+       hasRightStick = false,
+       gyroX = 0.0,
+       gyroY = 0.0,
+       gyroZ = 0.0,
+       dtSeconds = 0.0,
+       deltaX = 0.0,
+       deltaY = 0.0,
+       scrollY = 0.0,
+       primaryDown = false,
+       secondaryDown = false,
+       detectedDevice = null;
+
+  const VrRawHardwareControllerEvent.motion({
+    this.deviceId,
+    this.deviceName,
+    this.hand = VrControllerHand.none,
+    this.relative = false,
+    this.axisX = 0.0,
+    this.axisY = 0.0,
+    this.rightX = 0.0,
+    this.rightY = 0.0,
+    this.hatX = 0.0,
+    this.hatY = 0.0,
+    this.lTrigger = 0.0,
+    this.rTrigger = 0.0,
+    this.hasRightStick = false,
+  }) : kind = VrRawHardwareEventKind.motion,
+       keyCode = null,
+       keyLabel = null,
+       pressed = false,
+       repeatCount = 0,
+       hasMouseSource = false,
+       gyroX = 0.0,
+       gyroY = 0.0,
+       gyroZ = 0.0,
+       dtSeconds = 0.0,
+       deltaX = 0.0,
+       deltaY = 0.0,
+       scrollY = 0.0,
+       primaryDown = false,
+       secondaryDown = false,
+       detectedDevice = null;
+
+  const VrRawHardwareControllerEvent.key({
+    required this.keyCode,
+    required this.pressed,
+    this.deviceId,
+    this.hand = VrControllerHand.none,
+    this.keyLabel,
+    this.repeatCount = 0,
+    this.hasMouseSource = false,
+    this.deviceName,
+  }) : kind = VrRawHardwareEventKind.key,
+       relative = false,
+       axisX = 0.0,
+       axisY = 0.0,
+       rightX = 0.0,
+       rightY = 0.0,
+       hatX = 0.0,
+       hatY = 0.0,
+       lTrigger = 0.0,
+       rTrigger = 0.0,
+       hasRightStick = false,
+       gyroX = 0.0,
+       gyroY = 0.0,
+       gyroZ = 0.0,
+       dtSeconds = 0.0,
+       deltaX = 0.0,
+       deltaY = 0.0,
+       scrollY = 0.0,
+       primaryDown = false,
+       secondaryDown = false,
+       detectedDevice = null;
+
+  const VrRawHardwareControllerEvent.gyro({
+    required this.gyroX,
+    required this.gyroY,
+    required this.gyroZ,
+    required this.dtSeconds,
+    this.deviceId,
+    this.deviceName,
+    this.hand = VrControllerHand.none,
+  }) : kind = VrRawHardwareEventKind.gyro,
+       relative = false,
+       axisX = 0.0,
+       axisY = 0.0,
+       rightX = 0.0,
+       rightY = 0.0,
+       hatX = 0.0,
+       hatY = 0.0,
+       lTrigger = 0.0,
+       rTrigger = 0.0,
+       hasRightStick = false,
+       keyCode = null,
+       keyLabel = null,
+       pressed = false,
+       repeatCount = 0,
+       hasMouseSource = false,
+       deltaX = 0.0,
+       deltaY = 0.0,
+       scrollY = 0.0,
+       primaryDown = false,
+       secondaryDown = false,
+       detectedDevice = null;
+
+  const VrRawHardwareControllerEvent.airMouse({
+    this.deltaX = 0.0,
+    this.deltaY = 0.0,
+    this.scrollY = 0.0,
+    this.primaryDown = false,
+    this.secondaryDown = false,
+    this.deviceId,
+    this.deviceName,
+    this.hand = VrControllerHand.none,
+  }) : kind = VrRawHardwareEventKind.airMouse,
+       relative = false,
+       axisX = 0.0,
+       axisY = 0.0,
+       rightX = 0.0,
+       rightY = 0.0,
+       hatX = 0.0,
+       hatY = 0.0,
+       lTrigger = 0.0,
+       rTrigger = 0.0,
+       hasRightStick = false,
+       keyCode = null,
+       keyLabel = null,
+       pressed = false,
+       repeatCount = 0,
+       hasMouseSource = false,
+       gyroX = 0.0,
+       gyroY = 0.0,
+       gyroZ = 0.0,
+       dtSeconds = 0.0,
+       detectedDevice = null;
+
+  const VrRawHardwareControllerEvent.device({
+    required VrDetectedHardwareController device,
+  }) : kind = VrRawHardwareEventKind.device,
+       hand = VrControllerHand.none,
+       relative = false,
+       deviceId = null,
+       deviceName = null,
+       axisX = 0.0,
+       axisY = 0.0,
+       rightX = 0.0,
+       rightY = 0.0,
+       hatX = 0.0,
+       hatY = 0.0,
+       lTrigger = 0.0,
+       rTrigger = 0.0,
+       hasRightStick = false,
+       keyCode = null,
+       keyLabel = null,
+       pressed = false,
+       repeatCount = 0,
+       hasMouseSource = false,
+       gyroX = 0.0,
+       gyroY = 0.0,
+       gyroZ = 0.0,
+       dtSeconds = 0.0,
+       deltaX = 0.0,
+       deltaY = 0.0,
+       scrollY = 0.0,
+       primaryDown = false,
+       secondaryDown = false,
+       detectedDevice = device;
+
+  final VrRawHardwareEventKind kind;
+  bool get isVrParkKey =>
+      kind == VrRawHardwareEventKind.key &&
+      VrDetectedHardwareController.isVrPark(deviceId, deviceName);
+
+  final int? deviceId;
+  final String? deviceName;
+
+  /// Hand role (`left` / `right`) for split dual-hand Bluetooth controllers.
+  final VrControllerHand hand;
+
+  /// True when axisX/Y are motion deltas from a mouse-style HID remote.
+  final bool relative;
+
+  /// Normalized left analog stick X (`-1` left .. `+1` right).
+  final double axisX;
+
+  /// Normalized left analog stick Y (`+1` up .. `-1` down).
+  final double axisY;
+
+  /// Normalized right analog stick X (`-1` left .. `+1` right).
+  final double rightX;
+
+  /// Normalized right analog stick Y (`+1` up .. `-1` down).
+  final double rightY;
+
+  /// True when the native device reports dedicated right-stick motion ranges.
+  final bool hasRightStick;
+
+  /// Normalized D-pad / HAT X (`-1` left .. `+1` right).
+  final double hatX;
+
+  /// Normalized D-pad / HAT Y (`+1` up .. `-1` down).
+  final double hatY;
+
+  /// Normalized left analog trigger (`0..1`).
+  final double lTrigger;
+
+  /// Normalized right analog trigger (`0..1`).
+  final double rTrigger;
+
+  /// Android `KeyEvent.KEYCODE_*` integer when [kind] is [VrRawHardwareEventKind.key].
+  final int? keyCode;
+
+  /// The same physical remote also supplies a mouse for the stick.
+  final bool hasMouseSource;
+
+  /// Human-readable Android keycode label (e.g. `KEYCODE_BUTTON_A`).
+  final String? keyLabel;
+
+  /// True on key down / held repeat; false on key up.
+  final bool pressed;
+
+  /// Android `KeyEvent.getRepeatCount()`.
+  final int repeatCount;
+
+  /// External controller gyroscope angular rates in rad/s (X=pitch, Y=yaw, Z=roll).
+  final double gyroX;
+  final double gyroY;
+  final double gyroZ;
+
+  /// Integration step in seconds since the prior gyroscope sample.
+  final double dtSeconds;
+
+  /// Relative Air Mouse / 3DoF HID mouse movement deltas.
+  final double deltaX;
+  final double deltaY;
+  final double scrollY;
+  final bool primaryDown;
+  final bool secondaryDown;
+
+  /// Capability snapshot when [kind] is [VrRawHardwareEventKind.device].
+  final VrDetectedHardwareController? detectedDevice;
+
+  static VrRawHardwareControllerEvent? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    final type = raw['type'] as String?;
+    final deviceId = raw['deviceId'] is int ? raw['deviceId'] as int : null;
+    final deviceName = raw['deviceName'] as String?;
+    final hand = VrControllerHand.fromId(raw['hand'] as String?);
+
+    double readDouble(String key, [double min = -1.0, double max = 1.0]) {
+      final v = raw[key];
+      return v is num && v.isFinite ? v.toDouble().clamp(min, max) : 0.0;
+    }
+
+    if (type == 'reset') {
+      return VrRawHardwareControllerEvent.reset(
+        deviceId: deviceId,
+        deviceName: deviceName,
+        hand: hand,
+      );
+    }
+    if (type == 'motion') {
+      return VrRawHardwareControllerEvent.motion(
+        deviceId: deviceId,
+        deviceName: deviceName,
+        hand: hand,
+        relative: raw['relative'] == true,
+        axisX: readDouble('axisX'),
+        // Android MotionEvent AXIS_Y / AXIS_HAT_Y / AXIS_RZ are negative UP; normalize +Y UP.
+        axisY: -readDouble('axisY'),
+        rightX: readDouble('rightX'),
+        rightY: -readDouble('rightY'),
+        hatX: readDouble('hatX'),
+        hatY: -readDouble('hatY'),
+        lTrigger: readDouble('lTrigger', 0.0, 1.0),
+        rTrigger: readDouble('rTrigger', 0.0, 1.0),
+        hasRightStick: raw['hasRightStick'] == true,
+      );
+    }
+
+    if (type == 'key') {
+      final keyCode = raw['keyCode'];
+      if (keyCode is! int) return null;
+      final action = raw['action'] as String?;
+      final pressed = action == 'down';
+      final repeat = raw['repeatCount'] is int ? raw['repeatCount'] as int : 0;
+      return VrRawHardwareControllerEvent.key(
+        deviceId: deviceId,
+        hand: hand,
+        keyCode: keyCode,
+        pressed: pressed,
+        keyLabel: raw['keyLabel'] as String?,
+        repeatCount: repeat,
+        hasMouseSource: raw['hasMouseSource'] == true,
+        deviceName: deviceName,
+      );
+    }
+
+    if (type == 'gyro') {
+      return VrRawHardwareControllerEvent.gyro(
+        deviceId: deviceId,
+        deviceName: deviceName,
+        hand: hand,
+        gyroX: readDouble('gx', -35.0, 35.0),
+        gyroY: readDouble('gy', -35.0, 35.0),
+        gyroZ: readDouble('gz', -35.0, 35.0),
+        dtSeconds: readDouble('dt', 0.0, 0.1),
+      );
+    }
+
+    if (type == 'air_mouse') {
+      return VrRawHardwareControllerEvent.airMouse(
+        deviceId: deviceId,
+        deviceName: deviceName,
+        hand: hand,
+        deltaX: readDouble('deltaX', -500.0, 500.0),
+        deltaY: readDouble('deltaY', -500.0, 500.0),
+        scrollY: readDouble('scrollY', -20.0, 20.0),
+        primaryDown: raw['primaryDown'] == true,
+        secondaryDown: raw['secondaryDown'] == true,
+      );
+    }
+
+    if (type == 'device') {
+      final connected = raw['connected'] == true;
+      if (!connected) {
+        return const VrRawHardwareControllerEvent.device(
+          device: VrDetectedHardwareController(),
+        );
+      }
+      final vendorId = raw['vendorId'] is int ? raw['vendorId'] as int : 0;
+      final productId = raw['productId'] is int ? raw['productId'] as int : 0;
+      final hasLeftStick = raw['hasLeftStick'] == true;
+      final hasRightStick = raw['hasRightStick'] == true;
+      final hasDpadHat = raw['hasDpadHat'] == true;
+      final hasAnalogTriggers = raw['hasAnalogTriggers'] == true;
+      final hasGyroscope = raw['hasGyroscope'] == true;
+      final hasTouchpad = raw['hasTouchpad'] == true;
+      final isAirMouse = raw['isAirMouse'] == true;
+      final hasVibrator = raw['hasVibrator'] == true;
+      final isSplitPair = raw['isSplitPair'] == true;
+      final leftHandConnected = raw['leftHandConnected'] == true;
+      final rightHandConnected = raw['rightHandConnected'] == true;
+      final leftDeviceName = raw['leftDeviceName'] as String?;
+      final rightDeviceName = raw['rightDeviceName'] as String?;
+      final verifiedProfile =
+          VrVerifiedControllerProfile.fromId(
+            raw['verifiedProfileId'] as String?,
+          ) ??
+          VrVerifiedControllerProfile.match(
+            name: deviceName,
+            secondaryName: rightDeviceName ?? leftDeviceName,
+          );
+      final kind = VrDetectedHardwareController.classify(
+        name: deviceName,
+        secondaryName: rightDeviceName ?? leftDeviceName,
+        vendorId: vendorId,
+        productId: productId,
+        hasLeftStick: hasLeftStick,
+        hasRightStick: hasRightStick,
+        hasGyroscope: hasGyroscope,
+        isAirMouse: isAirMouse,
+        isSplitPair: isSplitPair,
+        verifiedProfile: verifiedProfile,
+      );
+      return VrRawHardwareControllerEvent.device(
+        device: VrDetectedHardwareController(
+          deviceId: deviceId,
+          name: deviceName,
+          vendorId: vendorId,
+          productId: productId,
+          kind: kind,
+          verifiedProfile: verifiedProfile,
+          hasLeftStick: hasLeftStick,
+          hasRightStick: hasRightStick,
+          hasDpadHat: hasDpadHat,
+          hasAnalogTriggers: hasAnalogTriggers,
+          hasGyroscope: hasGyroscope,
+          hasTouchpad: hasTouchpad,
+          isAirMouse: isAirMouse,
+          hasVibrator: hasVibrator,
+          isSplitPair: isSplitPair || (leftHandConnected && rightHandConnected),
+          leftHandConnected: leftHandConnected,
+          rightHandConnected: rightHandConnected,
+          leftDeviceName: leftDeviceName,
+          rightDeviceName: rightDeviceName,
+        ),
+      );
+    }
+
+    return null;
+  }
+}
+
+/// System panels are handled once by the active host, never by the scene.
+enum VrHardwareMenuAction { apps, settings }
+
+/// Platform channel bridge to Android's native `VrHardwareControllerPlugin`.
+class VrHardwareControllerChannel {
+  VrHardwareControllerChannel._();
+
+  static final VrHardwareControllerChannel instance =
+      VrHardwareControllerChannel._();
+
+  static const EventChannel _eventChannel = EventChannel(
+    'vrlizate/hardware_controller/events',
+  );
+  static const MethodChannel _controlChannel = MethodChannel(
+    'vrlizate/hardware_controller/control',
+  );
+
+  final StreamController<VrRawHardwareControllerEvent> _controller =
+      StreamController<VrRawHardwareControllerEvent>.broadcast(sync: true);
+
+  final _diagnostics = StreamController<VrRawHardwareControllerEvent>.broadcast(
+    sync: true,
+  );
+  Stream<VrRawHardwareControllerEvent> get diagnosticEvents =>
+      _diagnostics.stream;
+  bool get isTesting => _diagnosticUsers > 0;
+
+  final _menus = StreamController<VrHardwareMenuAction>.broadcast(sync: true);
+  final _heldMenus = <(int, VrHardwareMenuAction)>{};
+
+  Stream<VrHardwareMenuAction> get menuActions => _menus.stream;
+
+  StreamSubscription<dynamic>? _nativeSub;
+  // In media mode some VR-PARK firmware sends down/up within a single
+  // millisecond. Merge adjacent pulses and hold the release long enough
+  // for the locomotion tick, without delaying the first press.
+  final _heldMedia = <(int, int)>{};
+  final _pendingUps = <(int, int), Timer>{};
+
+  // Some VR-PARK firmwares expose only four distinct inputs. Reserve the
+  // two mouse triggers for immediate A/B. Only the +/− rocker waits for
+  // a second tap. A reset or loss of capture discards unfinished gestures.
+  final _rockerDown = <(int, int)>{};
+  final _rockerTaps = <int, (int, Timer)>{};
+
+  void _rocker(VrRawHardwareControllerEvent event) {
+    final id = event.deviceId!;
+    final key = event.keyCode!;
+    if (!event.pressed) {
+      _rockerDown.remove((id, key));
+      return;
+    }
+    if (event.repeatCount != 0 || !_rockerDown.add((id, key))) return;
+
+    void tap(int code, String label) {
+      for (final down in [true, false]) {
+        _publish(
+          VrRawHardwareControllerEvent.key(
+            deviceName: event.deviceName,
+            deviceId: id,
+            keyCode: code,
+            keyLabel: label,
+            pressed: down,
+          ),
+        );
+      }
+    }
+
+    final first = _rockerTaps.remove(id);
+    if (first == null) {
+      _rockerTaps[id] = (
+        key,
+        Timer(const Duration(milliseconds: 350), () {
+          _rockerTaps.remove(id);
+          final cfg = VrMiniControllerSettings.instance.value;
+          if (cfg.vrParkShortcuts && !cfg.vrParkVolumeButtons) {
+            tap(key == 24 ? 99 : 100, key == 24 ? 'VOL +' : 'VOL −'); // X / Y
+          }
+        }),
+      );
+      return;
+    }
+    first.$2.cancel();
+    if (first.$1 == key) {
+      tap(key == 24 ? 103 : 102, key == 24 ? 'VOL + +' : 'VOL − −'); // R / L
+    } else {
+      tap(key == 25 ? 108 : 109, key == 25 ? 'VOL + −' : 'VOL − +'); // Apps / Settings
+    }
+  }
+
+  void _cancelPulses() {
+    for (final gesture in _rockerTaps.values) {
+      gesture.$2.cancel();
+    }
+    _rockerTaps.clear();
+    _rockerDown.clear();
+    for (final timer in _pendingUps.values) {
+      timer.cancel();
+    }
+    _pendingUps.clear();
+    _heldMenus.clear();
+    _heldMedia.clear();
+  }
+
+  void _publish(VrRawHardwareControllerEvent event) {
+    if (event.kind == VrRawHardwareEventKind.reset ||
+        (event.kind == VrRawHardwareEventKind.device &&
+            event.detectedDevice?.isConnected != true)) {
+      _cancelPulses();
+    }
+    if (event.isVrParkKey &&
+        event.hasMouseSource &&
+        (event.keyCode == 24 || event.keyCode == 25)) {
+      final config = VrMiniControllerSettings.instance.value;
+      if (config.vrParkShortcuts && !config.vrParkVolumeButtons) {
+        _rocker(event);
+        return;
+      }
+    }
+    // A test owns all buttons, axes and menus. Send only device lifecycle
+    // notifications to the rest of the app while the test is visible.
+    if (isTesting) {
+      _diagnostics.add(event);
+      if (event.kind != VrRawHardwareEventKind.device &&
+          event.kind != VrRawHardwareEventKind.reset) {
+        return;
+      }
+    }
+    if (event.isVrParkKey && _menus.hasListener) {
+      // A remote may use media/Start and Mode/Select for its two system
+      // buttons. Android POWER, HOME and the phone's own keys are excluded.
+      final menu = switch (event.keyCode) {
+        82 || 85 || 108 => VrHardwareMenuAction.apps,
+        77 || 109 || 110 => VrHardwareMenuAction.settings,
+        _ => null,
+      };
+      if (menu != null) {
+        final id = (event.deviceId!, menu);
+        if (!event.pressed) {
+          _heldMenus.remove(id);
+        } else if (event.repeatCount == 0 && _heldMenus.add(id)) {
+          _menus.add(menu);
+        }
+        return;
+      }
+    }
+    if (event.isVrParkKey &&
+        const {24, 25, 87, 88, 89, 90}.contains(event.keyCode)) {
+      final id = (event.deviceId!, event.keyCode!);
+      if (event.pressed) {
+        if (event.repeatCount != 0 || !_heldMedia.add(id)) return;
+      } else if (!_heldMedia.remove(id)) {
+        return;
+      }
+      final pending = _pendingUps.remove(id);
+      pending?.cancel();
+      if (!event.pressed) {
+        _pendingUps[id] = Timer(const Duration(milliseconds: 120), () {
+          _pendingUps.remove(id);
+          _controller.add(event);
+        });
+        return;
+      }
+      if (pending != null) return;
+    }
+    _controller.add(event);
+  }
+
+  int _captureUsers = 0;
+  int _diagnosticUsers = 0;
+
+  Stream<VrRawHardwareControllerEvent> get events {
+    _ensureSubscribed();
+    return _controller.stream;
+  }
+
+  void _ensureSubscribed() {
+    if (_nativeSub != null) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      _nativeSub = _eventChannel.receiveBroadcastStream().listen(
+        (raw) {
+          final parsed = VrRawHardwareControllerEvent.tryParse(raw);
+          if (parsed != null && !_controller.isClosed) {
+            _publish(parsed);
+          }
+        },
+        onError: (_) {
+          // Non-fatal if host activity has not registered the optional plugin.
+        },
+      );
+    } catch (_) {
+      // Ignore in test/non-Android harnesses.
+    }
+  }
+
+  void acquireCapture() {
+    _ensureSubscribed();
+    _captureUsers++;
+    if (_captureUsers == 1) {
+      unawaited(_invokeControl('setCaptureEnabled', {'enabled': true}));
+      unawaited(refreshDetectedControllers());
+    }
+  }
+
+  void releaseCapture() {
+    if (_captureUsers <= 0) return;
+    _captureUsers--;
+    if (_captureUsers == 0) {
+      if (_diagnosticUsers == 0) _cancelPulses();
+      unawaited(_invokeControl('setCaptureEnabled', {'enabled': false}));
+    }
+  }
+
+  void setDiagnosticCapture(bool enabled) {
+    _ensureSubscribed();
+    if (enabled) {
+      _diagnosticUsers++;
+      if (_diagnosticUsers == 1) {
+        _cancelPulses();
+        unawaited(_invokeControl('setDiagnosticCapture', {'enabled': true}));
+        unawaited(refreshDetectedControllers());
+      }
+    } else if (_diagnosticUsers > 0) {
+      _diagnosticUsers--;
+      if (_diagnosticUsers == 0) {
+        _cancelPulses();
+        unawaited(_invokeControl('setDiagnosticCapture', {'enabled': false}));
+      }
+    }
+  }
+
+  /// Asks Android to re-scan currently connected Bluetooth/USB controllers and
+  /// publish the primary controller's hardware capability snapshot.
+  Future<void> refreshDetectedControllers() =>
+      _invokeControl('scanDevices', const {});
+
+  Future<void> _invokeControl(String method, Map<String, Object?> args) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _controlChannel.invokeMethod<void>(method, args);
+    } on MissingPluginException {
+      // Optional native plugin not registered on this host.
+    } on PlatformException {
+      // Ignore transient platform channel errors.
+    }
+  }
+
+  @visibleForTesting
+  void debugEmitEvent(VrRawHardwareControllerEvent event) {
+    if (!_controller.isClosed) {
+      _publish(event);
+    }
+  }
+}
