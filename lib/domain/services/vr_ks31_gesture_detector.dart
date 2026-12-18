@@ -274,8 +274,12 @@ class VrKs31GestureDetector {
       }
     }
 
-    // 2) Directional Sword/Melee Swing (> 5.8 rad/s angular burst)
-    const swingThreshold = 5.8;
+    // 2) Directional Sword/Melee Swing (calibrated per hand so natural walking
+    //    sway on the left shield hand never spams false bash/throw triggers).
+    final swingThreshold = hand == VrControllerHand.left ? 8.4 : 6.8;
+    final swingCooldown = hand == VrControllerHand.left
+        ? const Duration(milliseconds: 750)
+        : const Duration(milliseconds: 380);
     if (gyroMag >= swingThreshold &&
         (hand == VrControllerHand.left || hand == VrControllerHand.right)) {
       final lastSwing = hand == VrControllerHand.left
@@ -283,8 +287,7 @@ class VrKs31GestureDetector {
           : _rightLastSwingAt;
       final inShake = emitted.any((e) => e.type == VrKs31GestureType.shake);
       if (!inShake &&
-          (lastSwing == null ||
-              now.difference(lastSwing) >= const Duration(milliseconds: 320))) {
+          (lastSwing == null || now.difference(lastSwing) >= swingCooldown)) {
         if (hand == VrControllerHand.left) {
           _leftLastSwingAt = now;
         } else {
