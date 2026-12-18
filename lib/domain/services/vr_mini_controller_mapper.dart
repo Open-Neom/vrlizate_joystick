@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import '../models/vr_mini_controller_config.dart';
 import '../models/vr_verified_controller_profile.dart';
 import 'vr_dual_hand_imu_fusion.dart';
 import 'vr_hardware_controller_channel.dart';
+import 'vr_ks31_gesture_detector.dart';
 import 'vr_mini_controller_settings.dart';
 
 enum _PhysicalToken {
@@ -55,7 +57,8 @@ class VrMiniControllerMapper {
   }) : _configOverride = configOverride,
        _settings = settings ?? VrMiniControllerSettings.instance,
        _clock = clock ?? DateTime.now,
-       dualHandFusion = VrDualHandImuFusion(clock: clock);
+       dualHandFusion = VrDualHandImuFusion(clock: clock),
+       gestureDetector = VrKs31GestureDetector(clock: clock);
 
   final VrMiniControllerConfig? _configOverride;
   final VrMiniControllerSettings _settings;
@@ -64,6 +67,14 @@ class VrMiniControllerMapper {
   /// Dual 6-axis IMU complementary fusion + inter-controller distance tracker
   /// for split Dual-Hand pairs (official LinYuvo KS31 Standard).
   final VrDualHandImuFusion dualHandFusion;
+
+  /// Dual-IMU 6-axis gesture detector (`wristWatchPeek`, `shake`, `swing`,
+  /// `raiseGuard`, `twoHandScale`).
+  final VrKs31GestureDetector gestureDetector;
+
+  Stream<VrKs31GestureEvent> get gestures => gestureDetector.stream;
+  bool get isWristWatchPeekActive => gestureDetector.isWristWatchPeekActive;
+  bool get isGuardRaised => gestureDetector.isGuardRaised;
 
   VrMiniControllerConfig get config => _configOverride ?? _settings.value;
 
@@ -240,6 +251,7 @@ class VrMiniControllerMapper {
     _lastKs31Button = null;
     _lastKs31Action = null;
     dualHandFusion.reset();
+    gestureDetector.reset();
     _rawX = _rawY = _mappedX = _mappedY = 0.0;
     _stickX = _stickY = _lookX = _lookY = _laserX = _laserY = 0.0;
     _pointerActive = false;
@@ -586,6 +598,14 @@ class VrMiniControllerMapper {
         _btnA = pressed;
         if (_pointerActive) _isTriggerPressed = pressed;
         driver?.updateButton(VrGamepadButton.a, pressed);
+        if (pressed && _detected.hasVibrator) {
+          unawaited(
+            VrHardwareControllerChannel.instance.vibrate(
+              VrHapticPattern.uiConfirm,
+              hand: VrHapticHand.right,
+            ),
+          );
+        }
       case VrKs31Button.b:
         _btnB = pressed;
         _isActionPressed = pressed;
@@ -601,6 +621,14 @@ class VrMiniControllerMapper {
         _throttle = pressed ? 1.0 : 0.0;
         _isTriggerPressed = pressed;
         driver?.updateTrigger(VrGamepadButton.r2, pressed ? 1.0 : 0.0);
+        if (pressed && _detected.hasVibrator) {
+          unawaited(
+            VrHardwareControllerChannel.instance.vibrate(
+              VrHapticPattern.uiConfirm,
+              hand: VrHapticHand.right,
+            ),
+          );
+        }
       case VrKs31Button.zr:
         _btnZR = pressed;
         _laserHeld = pressed;
@@ -616,6 +644,14 @@ class VrMiniControllerMapper {
             _lastRightBumperPressAt = now;
           }
           _syncSplitLaserActivation(driver: driver);
+          if (_detected.hasVibrator) {
+            unawaited(
+              VrHardwareControllerChannel.instance.vibrate(
+                VrHapticPattern.laserToggle,
+                hand: VrHapticHand.right,
+              ),
+            );
+          }
         } else {
           _syncSplitLaserActivation(driver: driver);
         }
@@ -631,19 +667,43 @@ class VrMiniControllerMapper {
         _brake = pressed ? 1.0 : 0.0;
         driver?.updateTrigger(VrGamepadButton.l2, pressed ? 1.0 : 0.0);
         driver?.updateSemanticAction(
-          VrKs31Action.voiceAssistant.semanticId,
+          VrHardwareControllerChannel.instance.twoHandActionGameMode
+              ? VrKs31Action.gripLeft.semanticId
+              : VrKs31Action.voiceAssistant.semanticId,
           pressed,
         );
+        if (pressed && _detected.hasVibrator) {
+          unawaited(
+            VrHardwareControllerChannel.instance.vibrate(
+              VrHardwareControllerChannel.instance.twoHandActionGameMode
+                  ? VrHapticPattern.grab
+                  : VrHapticPattern.voiceReady,
+              hand: VrHapticHand.left,
+            ),
+          );
+        }
       case VrKs31Button.slLeft:
         if (pressed) {
           _passthroughToggled = !_passthroughToggled;
           _passthroughCommandRevision++;
+          if (_detected.hasVibrator) {
+            unawaited(
+              VrHardwareControllerChannel.instance.vibrate(
+                VrHapticPattern.menuToggle,
+                hand: VrHapticHand.left,
+              ),
+            );
+          }
         }
         driver?.updateSemanticAction(
           VrKs31Action.passthroughToggle.semanticId,
           pressed,
         );
       case VrKs31Button.srLeft:
+        driver?.updateSemanticAction(
+          VrKs31Action.wordsphereQuick.semanticId,
+          pressed,
+        );
       case VrKs31Button.srRight:
         driver?.updateSemanticAction(
           VrKs31Action.navigateForward.semanticId,
@@ -655,6 +715,14 @@ class VrMiniControllerMapper {
           VrKs31Action.gripRight.semanticId,
           pressed,
         );
+        if (pressed && _detected.hasVibrator) {
+          unawaited(
+            VrHardwareControllerChannel.instance.vibrate(
+              VrHapticPattern.grab,
+              hand: VrHapticHand.right,
+            ),
+          );
+        }
       case VrKs31Button.plus:
         driver?.updateSemanticAction(
           VrKs31Action.openMenu.semanticId,
@@ -1004,6 +1072,36 @@ class VrMiniControllerMapper {
 
       final spatial = dualHandState;
       _settings.reportDualHandState(spatial);
+      final firedGestures = gestureDetector.ingestSample(
+        hand: effectiveHand,
+        gyroX: event.gyroX,
+        gyroY: event.gyroY,
+        gyroZ: event.gyroZ,
+        spatial: spatial,
+        twoHandScaleArmed: _leftGripHeld && _rightGripHeld,
+      );
+      if (_detected.hasVibrator) {
+        for (final g in firedGestures) {
+          if (g.type == VrKs31GestureType.swing ||
+              g.type == VrKs31GestureType.shake) {
+            unawaited(
+              VrHardwareControllerChannel.instance.vibrate(
+                VrHapticPattern.impactLight,
+                hand: g.hand == VrControllerHand.left
+                    ? VrHapticHand.left
+                    : VrHapticHand.right,
+              ),
+            );
+          } else if (g.type == VrKs31GestureType.wristWatchPeek && g.active) {
+            unawaited(
+              VrHardwareControllerChannel.instance.vibrate(
+                VrHapticPattern.hoverTick,
+                hand: VrHapticHand.left,
+              ),
+            );
+          }
+        }
+      }
       _publishTelemetry(
         rawLabel: effectiveHand == VrControllerHand.left
             ? 'IMU IZQ 6-EJES'

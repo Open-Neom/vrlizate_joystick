@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../utils/enums/vr_hardware_controller_kind.dart';
 import '../models/vr_verified_controller_profile.dart';
+import 'vr_ks31_gesture_detector.dart';
 import 'vr_mini_controller_settings.dart';
 
 /// Event kind produced by the native Android `VrHardwareControllerPlugin`.
@@ -493,6 +494,9 @@ class VrRawHardwareControllerEvent {
           rightImuConnected: rightImuConnected,
           hasDualImu: hasDualImu,
           hasAccelerometer: hasAccelerometer,
+          leftBatteryPercent: (raw['leftBatteryPercent'] as num?)?.toInt(),
+          rightBatteryPercent: (raw['rightBatteryPercent'] as num?)?.toInt(),
+          batteryPercent: (raw['batteryPercent'] as num?)?.toInt(),
         ),
       );
     }
@@ -502,7 +506,7 @@ class VrRawHardwareControllerEvent {
 }
 
 /// System panels are handled once by the active host, never by the scene.
-enum VrHardwareMenuAction { apps, settings, quickMenu, voiceStart, voiceStop }
+enum VrHardwareMenuAction { apps, settings, quickMenu, voiceStart, voiceStop, wordsphere }
 
 /// Platform channel bridge to Android's native `VrHardwareControllerPlugin`.
 class VrHardwareControllerChannel {
@@ -647,31 +651,52 @@ class VrHardwareControllerChannel {
         return;
       }
     }
-    // Official LinYuvo KS31-04 Dual-Hand global shortcuts across every scene:
-    // - Left ZL (104) or Capture O (110): Push-to-Talk / Tap-to-Talk for Itzli AI
-    // - Right + (108): Unified VRlizate Quick Menu
-    // - Left − (109): VRlizate Settings
+    // Official LinYuvo KS31-04 Dual-Hand Standard v1 (Hybrid Meta Quest + Itzli):
+    // - Left Capture O (110): ALWAYS Itzli IA Push-to-Talk / Tap-to-Talk (consumed cleanly, zero leak).
+    // - Left ZL (104): Itzli IA in Home / Menus / Cinema / Browser (consumed cleanly, zero leak);
+    //   when `twoHandActionGameMode == true` (2-hand action games like Selma, Doom, Riviera),
+    //   passes through untouched to the game as `triggerLeft` / `gripLeft`!
+    // - Left SR (105): Quick WordSphere social bubble.
+    // - Right + (108): Unified VRlizate Quick Menu.
+    // - Left − (109): VRlizate Settings.
     if (!event.isVrParkKey &&
         event.kind == VrRawHardwareEventKind.key &&
         _menus.hasListener &&
         (event.hand != VrControllerHand.none || event.vendorId == 0x057E)) {
       final devId = event.deviceId ?? 0;
-      if (event.hand == VrControllerHand.left &&
-          (event.keyCode == 104 || event.keyCode == 110)) {
+      final isCaptureO = event.hand == VrControllerHand.left && event.keyCode == 110;
+      final isZlVoice =
+          event.hand == VrControllerHand.left &&
+          event.keyCode == 104 &&
+          !_twoHandActionGameMode;
+      if (isCaptureO || isZlVoice) {
         final holdKey = (devId, VrHardwareMenuAction.voiceStart);
         if (event.pressed) {
           if (event.repeatCount == 0 && _heldMenus.add(holdKey)) {
             _menus.add(VrHardwareMenuAction.voiceStart);
+            unawaited(vibrate(VrHapticPattern.voiceReady));
           }
         } else if (_heldMenus.remove(holdKey)) {
           _menus.add(VrHardwareMenuAction.voiceStop);
         }
+        // Always consume so talking to Itzli never hits brake/pause/buttonZL in scenes!
+        return;
+      } else if (event.hand == VrControllerHand.left && event.keyCode == 105) {
+        final holdKey = (devId, VrHardwareMenuAction.wordsphere);
+        if (!event.pressed) {
+          _heldMenus.remove(holdKey);
+        } else if (event.repeatCount == 0 && _heldMenus.add(holdKey)) {
+          _menus.add(VrHardwareMenuAction.wordsphere);
+          unawaited(vibrate(VrHapticPattern.hoverTick, hand: VrHapticHand.left));
+        }
+        return;
       } else if (event.hand == VrControllerHand.right && event.keyCode == 108) {
         final holdKey = (devId, VrHardwareMenuAction.quickMenu);
         if (!event.pressed) {
           _heldMenus.remove(holdKey);
         } else if (event.repeatCount == 0 && _heldMenus.add(holdKey)) {
           _menus.add(VrHardwareMenuAction.quickMenu);
+          unawaited(vibrate(VrHapticPattern.menuToggle));
         }
         return;
       } else if (event.hand == VrControllerHand.left && event.keyCode == 109) {
@@ -680,6 +705,7 @@ class VrHardwareControllerChannel {
           _heldMenus.remove(holdKey);
         } else if (event.repeatCount == 0 && _heldMenus.add(holdKey)) {
           _menus.add(VrHardwareMenuAction.settings);
+          unawaited(vibrate(VrHapticPattern.menuToggle));
         }
         return;
       }
@@ -708,6 +734,23 @@ class VrHardwareControllerChannel {
 
   int _captureUsers = 0;
   int _diagnosticUsers = 0;
+  bool _twoHandActionGameMode = false;
+
+  /// When `true` (active 2-hand action games such as Legend of Selma, Doom VR,
+  /// Riviera Rush), KS31-04 Left `ZL` passes directly to the game as Left
+  /// Trigger / Shield / Brake while Left `O` remains dedicated to Itzli IA.
+  /// When `false` (Home, Menus, Cinema, YouTube 360°, Browser), both `ZL` and
+  /// `O` trigger Itzli IA cleanly without leaking into gameplay.
+  bool get twoHandActionGameMode => _twoHandActionGameMode;
+
+  void setTwoHandActionGameMode(bool enabled) {
+    if (_twoHandActionGameMode == enabled) return;
+    _twoHandActionGameMode = enabled;
+    if (enabled) {
+      // Clear any stale held voice trigger if switching modes mid-hold.
+      _heldMenus.removeWhere((k) => k.$2 == VrHardwareMenuAction.voiceStart);
+    }
+  }
 
   Stream<VrRawHardwareControllerEvent> get events {
     _ensureSubscribed();
@@ -774,6 +817,72 @@ class VrHardwareControllerChannel {
   /// publish the primary controller's hardware capability snapshot.
   Future<void> refreshDetectedControllers() =>
       _invokeControl('scanDevices', const {});
+
+  /// Fires a standardized tactile haptic pattern on the connected hardware
+  /// controller's independent Left and/or Right vibration motor (Android 12+).
+  Future<bool> vibrate(
+    VrHapticPattern pattern, {
+    VrHapticHand? hand,
+  }) => vibrateCustom(
+    hand: hand ?? pattern.defaultHand,
+    durationMs: pattern.durationMs,
+    amplitude: pattern.amplitude,
+    timings: pattern.timings,
+    amplitudes: pattern.amplitudes,
+  );
+
+  /// Fires a custom duration/amplitude or waveform rumble on Left/Right/Both motors.
+  Future<bool> vibrateCustom({
+    VrHapticHand hand = VrHapticHand.both,
+    int durationMs = 24,
+    int amplitude = 140,
+    List<int>? timings,
+    List<int>? amplitudes,
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      final res = await _controlChannel.invokeMethod<bool>('vibrate', {
+        'hand': hand.wireName,
+        'durationMs': durationMs.clamp(5, 800),
+        'amplitude': amplitude.clamp(1, 255),
+        if (timings != null && amplitudes != null) ...{
+          'timings': timings,
+          'amplitudes': amplitudes,
+        },
+      });
+      return res ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Cancels any active rumble waveform on the specified hand(s).
+  Future<void> cancelVibration({VrHapticHand hand = VrHapticHand.both}) =>
+      _invokeControl('cancelVibration', {'hand': hand.wireName});
+
+  /// Queries live Android 12+ battery percentages (`0..100` or `null`) for
+  /// `left`, `right`, and `single` hardware controllers.
+  Future<Map<String, int?>> getBatteryLevels() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return const {'left': null, 'right': null, 'single': null};
+    }
+    try {
+      final map = await _controlChannel.invokeMapMethod<String, dynamic>(
+        'getBatteryLevels',
+      );
+      return {
+        'left': (map?['left'] as num?)?.toInt(),
+        'right': (map?['right'] as num?)?.toInt(),
+        'single': (map?['single'] as num?)?.toInt(),
+      };
+    } on MissingPluginException {
+      return const {'left': null, 'right': null, 'single': null};
+    } on PlatformException {
+      return const {'left': null, 'right': null, 'single': null};
+    }
+  }
 
   Future<void> _invokeControl(String method, Map<String, Object?> args) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;

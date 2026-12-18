@@ -123,6 +123,9 @@ class VrDetectedHardwareController {
     this.rightImuConnected = false,
     this.hasDualImu = false,
     this.hasAccelerometer = false,
+    this.leftBatteryPercent,
+    this.rightBatteryPercent,
+    this.batteryPercent,
   });
 
   final int? deviceId;
@@ -151,6 +154,9 @@ class VrDetectedHardwareController {
   final bool rightImuConnected;
   final bool hasDualImu;
   final bool hasAccelerometer;
+  final int? leftBatteryPercent;
+  final int? rightBatteryPercent;
+  final int? batteryPercent;
 
   bool get isConnected => kind != VrHardwareControllerKind.unknown;
 
@@ -344,6 +350,10 @@ class VrDetectedHardwareController {
     if (verifiedProfile?.hasUsbCPerSide == true) 'USB-C',
     if (hasTouchpad) 'Touchpad',
     if (hasVibrator) 'Vibración',
+    if (leftBatteryPercent != null && rightBatteryPercent != null)
+      'Bat Izq $leftBatteryPercent% · Der $rightBatteryPercent%'
+    else if (batteryPercent != null)
+      'Batería $batteryPercent%',
   ];
 
   @override
@@ -371,7 +381,10 @@ class VrDetectedHardwareController {
       other.leftImuConnected == leftImuConnected &&
       other.rightImuConnected == rightImuConnected &&
       other.hasDualImu == hasDualImu &&
-      other.hasAccelerometer == hasAccelerometer;
+      other.hasAccelerometer == hasAccelerometer &&
+      other.leftBatteryPercent == leftBatteryPercent &&
+      other.rightBatteryPercent == rightBatteryPercent &&
+      other.batteryPercent == batteryPercent;
 
   @override
   int get hashCode => Object.hashAll([
@@ -398,5 +411,8 @@ class VrDetectedHardwareController {
     rightImuConnected,
     hasDualImu,
     hasAccelerometer,
+    leftBatteryPercent,
+    rightBatteryPercent,
+    batteryPercent,
   ]);
 }

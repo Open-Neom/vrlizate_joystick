@@ -348,7 +348,7 @@ void main() {
       expect(mapper.lastKs31Button, VrKs31Button.srRight);
       expect(semanticActions.last, ('nav_forward', true));
 
-      // Left SL (103) -> passthrough toggle; Left SR (105) -> nav_forward
+      // Left SL (103) -> passthrough toggle; Left SR (105) -> wordsphere
       press(VrControllerHand.left, 103);
       expect(mapper.lastKs31Button, VrKs31Button.slLeft);
       expect(mapper.isPassthroughToggled, isTrue);
@@ -356,7 +356,7 @@ void main() {
 
       press(VrControllerHand.left, 105);
       expect(mapper.lastKs31Button, VrKs31Button.srLeft);
-      expect(semanticActions.last, ('nav_forward', true));
+      expect(semanticActions.last, ('wordsphere', true));
 
       // Right SL (104, bottom rail!) -> grip_right; Left ZL (104) -> voiceAssistant ('mic')
       press(VrControllerHand.right, 104);
@@ -926,10 +926,157 @@ void main() {
         VrHardwareMenuAction.quickMenu,
         VrHardwareMenuAction.settings,
       ]);
-      // ZL and O still reach raw listeners; + and - are consumed cleanly as menu shortcuts.
-      expect(rawKeys, containsAll(<int>[104, 110]));
+      // ZL (when not in 2-hand action game), O, +, and - are consumed cleanly with zero gameplay leak!
+      expect(rawKeys, isNot(contains(104)));
+      expect(rawKeys, isNot(contains(110)));
       expect(rawKeys, isNot(contains(108)));
       expect(rawKeys, isNot(contains(109)));
+
+      // Hybrid Meta Quest mode: in 2-hand action games, ZL passes through to the game
+      // while Capture O stays dedicated to Itzli IA!
+      actions.clear();
+      rawKeys.clear();
+      channel.setTwoHandActionGameMode(true);
+      addTearDown(() => channel.setTwoHandActionGameMode(false));
+
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 104,
+          pressed: true,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 110,
+          pressed: true,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 41,
+          hand: VrControllerHand.left,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          keyCode: 110,
+          pressed: false,
+        ),
+      );
+
+      await Future<void>.delayed(Duration.zero);
+      expect(rawKeys, contains(104));
+      expect(rawKeys, isNot(contains(110)));
+      expect(actions, <VrHardwareMenuAction>[
+        VrHardwareMenuAction.voiceStart,
+        VrHardwareMenuAction.voiceStop,
+      ]);
+    });
+
+    test('VrKs31GestureDetector detects wristWatchPeek, raiseGuard, shake, swing, and twoHandScale', () {
+      var now = DateTime(2026, 12, 18, 12, 0, 0);
+      final detector = VrKs31GestureDetector(clock: () => now);
+      addTearDown(detector.dispose);
+
+      // 1) Wrist-watch peek: twist Left controller ~135° roll and hold >= 180 ms
+      final peekSpatial = VrDualHandSpatialState(
+        leftHand: VrHandPose6Dof(
+          hand: VrControllerHand.left,
+          imuActive: true,
+          rollRad: 2.35, // ~135 deg
+          pitchRad: 0.15,
+        ),
+        rightHand: VrHandPose6Dof(hand: VrControllerHand.right, imuActive: true),
+      );
+      expect(
+        detector.ingestSample(
+          hand: VrControllerHand.left,
+          gyroX: 0,
+          gyroY: 0,
+          gyroZ: 0,
+          spatial: peekSpatial,
+        ),
+        isEmpty,
+      );
+      now = now.add(const Duration(milliseconds: 220));
+      final peekEvents = detector.ingestSample(
+        hand: VrControllerHand.left,
+        gyroX: 0,
+        gyroY: 0,
+        gyroZ: 0,
+        spatial: peekSpatial,
+      );
+      expect(
+        peekEvents.any((e) => e.type == VrKs31GestureType.wristWatchPeek && e.active),
+        isTrue,
+      );
+      expect(detector.isWristWatchPeekActive, isTrue);
+
+      // 2) Sword swing on Right hand (> 5.8 rad/s)
+      now = now.add(const Duration(milliseconds: 400));
+      final swingEvents = detector.ingestSample(
+        hand: VrControllerHand.right,
+        gyroX: 1.5,
+        gyroY: 7.2,
+        gyroZ: 0.5,
+        spatial: peekSpatial,
+      );
+      expect(
+        swingEvents.any((e) => e.type == VrKs31GestureType.swing && e.hand == VrControllerHand.right),
+        isTrue,
+      );
+
+      // 3) Shake on Right hand (opposing spike within 360 ms)
+      now = now.add(const Duration(milliseconds: 120));
+      final shakeEvents = detector.ingestSample(
+        hand: VrControllerHand.right,
+        gyroX: 0.2,
+        gyroY: -8.0,
+        gyroZ: 0.0,
+        spatial: peekSpatial,
+      );
+      expect(
+        shakeEvents.any((e) => e.type == VrKs31GestureType.shake && e.hand == VrControllerHand.right),
+        isTrue,
+      );
+
+      // 4) Two-hand spread scale ratio
+      final baseSpatial = VrDualHandSpatialState(
+        leftHand: VrHandPose6Dof(hand: VrControllerHand.left, imuActive: true),
+        rightHand: VrHandPose6Dof(hand: VrControllerHand.right, imuActive: true),
+        interControllerDistanceMeters: 0.30,
+      );
+      detector.ingestSample(
+        hand: VrControllerHand.right,
+        gyroX: 0,
+        gyroY: 0,
+        gyroZ: 0,
+        spatial: baseSpatial,
+        twoHandScaleArmed: true,
+      );
+      final wideSpatial = VrDualHandSpatialState(
+        leftHand: VrHandPose6Dof(hand: VrControllerHand.left, imuActive: true),
+        rightHand: VrHandPose6Dof(hand: VrControllerHand.right, imuActive: true),
+        interControllerDistanceMeters: 0.45,
+      );
+      final scaleEvents = detector.ingestSample(
+        hand: VrControllerHand.right,
+        gyroX: 0,
+        gyroY: 0,
+        gyroZ: 0,
+        spatial: wideSpatial,
+        twoHandScaleArmed: true,
+      );
+      expect(
+        scaleEvents.any((e) => e.type == VrKs31GestureType.twoHandScale && e.scaleRatio > 1.4),
+        isTrue,
+      );
     });
   });
 }
