@@ -17,6 +17,16 @@ Entrada universal para el **VRlizate SDK** (`v1.0.0`): convierte cualquier segun
 
 ---
 
+## Estándar Oficial Dual-Hand (LinYuvo KS31)
+
+VRlizate adopta el par Bluetooth separable **LinYuvo KS31** (`0x057E:0x2006` Izq + `0x2007` Der) como **estándar oficial Dual-Hand** con **Dual-IMU de 6 ejes simultáneo** (giroscopio + acelerómetro en ambas manos), desinversión automática de letras Nintendo (`A/B/X/Y` según letra impresa), y medición de distancia entre controles (fusión biomecánica + tracking óptico de anillos LED RGB en `vrlizate_tracking`):
+
+- **Láser 3DoF:** mantén **`R`** = Láser ON (`0 ms`), suelta `R` = OFF, doble toque **`2×R`** = Fijar Láser ON/OFF, **`ZR`** = Clic / Disparo primario.
+- **Atrás / Adelante global:** **`L`** y **`D-Pad ←`** = Atrás / Página anterior · **`SR` (Izq/Der)** y **`D-Pad →`** = Adelante / Página siguiente.
+- **Sistema y VR:** **`+`** = Menú Principal / Biblioteca VRlizate · **`−`** = Ajustes / HUD · **`O`** = Micrófono / Asistente IA · **`SL Izq`** = Cortina Passthrough · **`ZL` / `SL Der`** = Agarre Izq / Der · **`L3`** = Sprint · **`R3`** = Recentrar vista + ambos IMUs · **`L3 + R3`** = Calibrar distancia entre controles.
+
+Consulta la especificación completa de los 22 botones y arquitectura Dual-IMU en [KS31_CONTROLLER_STANDARD.md](../docs/KS31_CONTROLLER_STANDARD.md).
+
 ## Controles físicos recomendados (Plug & Play)
 
 | Dispositivo de referencia | Perfil recomendado | Características clave |
@@ -62,20 +72,16 @@ service.requestControllerMode(RemoteControllerMode.joystick);
 
 *(En apps móviles con transporte Bluetooth LE, `vrlizate_ble` transporta este mismo contrato de estados y perfiles).*
 
-### 2. En el segundo smartphone: abrir escáner QR o interfaz de mando directa
+### 2. En el segundo smartphone: abrir escáner QR o interfaz de mando directa (con SINT)
 
 ```dart
 // Escáner QR con liberación automática de cámara al enlazar:
-Navigator.of(context).push(
-  MaterialPageRoute<void>(builder: (_) => const VrControllerPairingPage()),
-);
+Sint.to(() => const VrControllerPairingPage());
 
 // O abrir la interfaz Yin-Yang directamente:
-Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    builder: (_) => const PhoneControllerPage(
-      initialMode: RemoteControllerMode.joystick,
-    ),
+Sint.to(
+  () => const PhoneControllerPage(
+    initialMode: RemoteControllerMode.joystick,
   ),
 );
 ```

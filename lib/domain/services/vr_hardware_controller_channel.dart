@@ -20,6 +20,8 @@ class VrRawHardwareControllerEvent {
   const VrRawHardwareControllerEvent.reset({
     this.deviceId,
     this.deviceName,
+    this.vendorId = 0,
+    this.productId = 0,
     this.hand = VrControllerHand.none,
   }) : kind = VrRawHardwareEventKind.reset,
        relative = false,
@@ -40,6 +42,10 @@ class VrRawHardwareControllerEvent {
        gyroX = 0.0,
        gyroY = 0.0,
        gyroZ = 0.0,
+       accelX = 0.0,
+       accelY = 0.0,
+       accelZ = 0.0,
+       hasAccel = false,
        dtSeconds = 0.0,
        deltaX = 0.0,
        deltaY = 0.0,
@@ -51,6 +57,8 @@ class VrRawHardwareControllerEvent {
   const VrRawHardwareControllerEvent.motion({
     this.deviceId,
     this.deviceName,
+    this.vendorId = 0,
+    this.productId = 0,
     this.hand = VrControllerHand.none,
     this.relative = false,
     this.axisX = 0.0,
@@ -71,6 +79,10 @@ class VrRawHardwareControllerEvent {
        gyroX = 0.0,
        gyroY = 0.0,
        gyroZ = 0.0,
+       accelX = 0.0,
+       accelY = 0.0,
+       accelZ = 0.0,
+       hasAccel = false,
        dtSeconds = 0.0,
        deltaX = 0.0,
        deltaY = 0.0,
@@ -83,6 +95,8 @@ class VrRawHardwareControllerEvent {
     required this.keyCode,
     required this.pressed,
     this.deviceId,
+    this.vendorId = 0,
+    this.productId = 0,
     this.hand = VrControllerHand.none,
     this.keyLabel,
     this.repeatCount = 0,
@@ -102,6 +116,10 @@ class VrRawHardwareControllerEvent {
        gyroX = 0.0,
        gyroY = 0.0,
        gyroZ = 0.0,
+       accelX = 0.0,
+       accelY = 0.0,
+       accelZ = 0.0,
+       hasAccel = false,
        dtSeconds = 0.0,
        deltaX = 0.0,
        deltaY = 0.0,
@@ -115,8 +133,14 @@ class VrRawHardwareControllerEvent {
     required this.gyroY,
     required this.gyroZ,
     required this.dtSeconds,
+    this.accelX = 0.0,
+    this.accelY = 0.0,
+    this.accelZ = 0.0,
+    this.hasAccel = false,
     this.deviceId,
     this.deviceName,
+    this.vendorId = 0,
+    this.productId = 0,
     this.hand = VrControllerHand.none,
   }) : kind = VrRawHardwareEventKind.gyro,
        relative = false,
@@ -149,6 +173,8 @@ class VrRawHardwareControllerEvent {
     this.secondaryDown = false,
     this.deviceId,
     this.deviceName,
+    this.vendorId = 0,
+    this.productId = 0,
     this.hand = VrControllerHand.none,
   }) : kind = VrRawHardwareEventKind.airMouse,
        relative = false,
@@ -169,6 +195,10 @@ class VrRawHardwareControllerEvent {
        gyroX = 0.0,
        gyroY = 0.0,
        gyroZ = 0.0,
+       accelX = 0.0,
+       accelY = 0.0,
+       accelZ = 0.0,
+       hasAccel = false,
        dtSeconds = 0.0,
        detectedDevice = null;
 
@@ -179,6 +209,8 @@ class VrRawHardwareControllerEvent {
        relative = false,
        deviceId = null,
        deviceName = null,
+       vendorId = 0,
+       productId = 0,
        axisX = 0.0,
        axisY = 0.0,
        rightX = 0.0,
@@ -196,6 +228,10 @@ class VrRawHardwareControllerEvent {
        gyroX = 0.0,
        gyroY = 0.0,
        gyroZ = 0.0,
+       accelX = 0.0,
+       accelY = 0.0,
+       accelZ = 0.0,
+       hasAccel = false,
        dtSeconds = 0.0,
        deltaX = 0.0,
        deltaY = 0.0,
@@ -211,6 +247,8 @@ class VrRawHardwareControllerEvent {
 
   final int? deviceId;
   final String? deviceName;
+  final int vendorId;
+  final int productId;
 
   /// Hand role (`left` / `right`) for split dual-hand Bluetooth controllers.
   final VrControllerHand hand;
@@ -265,6 +303,14 @@ class VrRawHardwareControllerEvent {
   final double gyroY;
   final double gyroZ;
 
+  /// External controller linear accelerometer vector in m/s² (6-axis IMU).
+  final double accelX;
+  final double accelY;
+  final double accelZ;
+
+  /// True when the native IMU stream also reported a valid accelerometer sample.
+  final bool hasAccel;
+
   /// Integration step in seconds since the prior gyroscope sample.
   final double dtSeconds;
 
@@ -283,6 +329,8 @@ class VrRawHardwareControllerEvent {
     final type = raw['type'] as String?;
     final deviceId = raw['deviceId'] is int ? raw['deviceId'] as int : null;
     final deviceName = raw['deviceName'] as String?;
+    final vendorId = raw['vendorId'] is int ? raw['vendorId'] as int : 0;
+    final productId = raw['productId'] is int ? raw['productId'] as int : 0;
     final hand = VrControllerHand.fromId(raw['hand'] as String?);
 
     double readDouble(String key, [double min = -1.0, double max = 1.0]) {
@@ -294,6 +342,8 @@ class VrRawHardwareControllerEvent {
       return VrRawHardwareControllerEvent.reset(
         deviceId: deviceId,
         deviceName: deviceName,
+        vendorId: vendorId,
+        productId: productId,
         hand: hand,
       );
     }
@@ -301,6 +351,8 @@ class VrRawHardwareControllerEvent {
       return VrRawHardwareControllerEvent.motion(
         deviceId: deviceId,
         deviceName: deviceName,
+        vendorId: vendorId,
+        productId: productId,
         hand: hand,
         relative: raw['relative'] == true,
         axisX: readDouble('axisX'),
@@ -324,6 +376,8 @@ class VrRawHardwareControllerEvent {
       final repeat = raw['repeatCount'] is int ? raw['repeatCount'] as int : 0;
       return VrRawHardwareControllerEvent.key(
         deviceId: deviceId,
+        vendorId: vendorId,
+        productId: productId,
         hand: hand,
         keyCode: keyCode,
         pressed: pressed,
@@ -338,10 +392,16 @@ class VrRawHardwareControllerEvent {
       return VrRawHardwareControllerEvent.gyro(
         deviceId: deviceId,
         deviceName: deviceName,
+        vendorId: vendorId,
+        productId: productId,
         hand: hand,
         gyroX: readDouble('gx', -35.0, 35.0),
         gyroY: readDouble('gy', -35.0, 35.0),
         gyroZ: readDouble('gz', -35.0, 35.0),
+        accelX: readDouble('ax', -80.0, 80.0),
+        accelY: readDouble('ay', -80.0, 80.0),
+        accelZ: readDouble('az', -80.0, 80.0),
+        hasAccel: raw['hasAccel'] == true,
         dtSeconds: readDouble('dt', 0.0, 0.1),
       );
     }
@@ -350,6 +410,8 @@ class VrRawHardwareControllerEvent {
       return VrRawHardwareControllerEvent.airMouse(
         deviceId: deviceId,
         deviceName: deviceName,
+        vendorId: vendorId,
+        productId: productId,
         hand: hand,
         deltaX: readDouble('deltaX', -500.0, 500.0),
         deltaY: readDouble('deltaY', -500.0, 500.0),
@@ -366,8 +428,6 @@ class VrRawHardwareControllerEvent {
           device: VrDetectedHardwareController(),
         );
       }
-      final vendorId = raw['vendorId'] is int ? raw['vendorId'] as int : 0;
-      final productId = raw['productId'] is int ? raw['productId'] as int : 0;
       final hasLeftStick = raw['hasLeftStick'] == true;
       final hasRightStick = raw['hasRightStick'] == true;
       final hasDpadHat = raw['hasDpadHat'] == true;
@@ -381,6 +441,11 @@ class VrRawHardwareControllerEvent {
       final rightHandConnected = raw['rightHandConnected'] == true;
       final leftDeviceName = raw['leftDeviceName'] as String?;
       final rightDeviceName = raw['rightDeviceName'] as String?;
+      final leftImuConnected = raw['leftImuConnected'] == true;
+      final rightImuConnected = raw['rightImuConnected'] == true;
+      final hasDualImu =
+          raw['hasDualImu'] == true || (leftImuConnected && rightImuConnected);
+      final hasAccelerometer = raw['hasAccelerometer'] == true;
       final verifiedProfile =
           VrVerifiedControllerProfile.fromId(
             raw['verifiedProfileId'] as String?,
@@ -388,6 +453,8 @@ class VrRawHardwareControllerEvent {
           VrVerifiedControllerProfile.match(
             name: deviceName,
             secondaryName: rightDeviceName ?? leftDeviceName,
+            vendorId: vendorId,
+            productId: productId,
           );
       final kind = VrDetectedHardwareController.classify(
         name: deviceName,
@@ -422,6 +489,10 @@ class VrRawHardwareControllerEvent {
           rightHandConnected: rightHandConnected,
           leftDeviceName: leftDeviceName,
           rightDeviceName: rightDeviceName,
+          leftImuConnected: leftImuConnected,
+          rightImuConnected: rightImuConnected,
+          hasDualImu: hasDualImu,
+          hasAccelerometer: hasAccelerometer,
         ),
       );
     }

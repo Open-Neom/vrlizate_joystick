@@ -176,6 +176,11 @@ enum VrVerifiedControllerProfile {
   final String summaryEs;
   final String pairingHintEs;
 
+  /// True for split Joy-Con / LinYuvo controllers whose Android `hid-nintendo`
+  /// keylayout (`Vendor_057e_Product_2007.kl`) swaps Nintendo printed letters
+  /// `A↔B` and `X↔Y` to Xbox positions.
+  bool get usesNintendoPrintedFaceLayout => isSplitDualHand;
+
   static VrVerifiedControllerProfile? fromId(String? id) {
     if (id == null || id.isEmpty) return null;
     for (final profile in values) {
@@ -185,31 +190,43 @@ enum VrVerifiedControllerProfile {
   }
 
   /// Matches a verified VRlizate hardware controller profile from reported
-  /// Bluetooth/USB device names (primary and optional paired half).
+  /// Bluetooth/USB device names (primary and optional paired half) and USB
+  /// vendor/product IDs.
   static VrVerifiedControllerProfile? match({
     String? name,
     String? secondaryName,
+    int vendorId = 0,
+    int productId = 0,
   }) {
     final combined = '${name ?? ''} ${secondaryName ?? ''}'.toLowerCase();
-    if (combined.trim().isEmpty) return null;
-    if (_ks53Pattern.hasMatch(combined)) {
-      return VrVerifiedControllerProfile.linyuvoKs53;
+    if (combined.trim().isNotEmpty) {
+      if (_ks53Pattern.hasMatch(combined)) {
+        return VrVerifiedControllerProfile.linyuvoKs53;
+      }
+      if (_ks52Pattern.hasMatch(combined)) {
+        return VrVerifiedControllerProfile.linyuvoKs52;
+      }
+      if (_ks42Pattern.hasMatch(combined)) {
+        return VrVerifiedControllerProfile.linyuvoKs42;
+      }
+      if (_ks31Pattern.hasMatch(combined) ||
+          combined.contains('united travel') ||
+          combined.contains('travel ks')) {
+        return VrVerifiedControllerProfile.linyuvoKs31;
+      }
+      if (combined.contains('vrlizate')) {
+        return combined.contains('pro')
+            ? VrVerifiedControllerProfile.linyuvoKs53
+            : VrVerifiedControllerProfile.linyuvoKs31;
+      }
+      if (combined.contains('linyuvo')) {
+        return VrVerifiedControllerProfile.linyuvoKs31;
+      }
     }
-    if (_ks52Pattern.hasMatch(combined)) {
-      return VrVerifiedControllerProfile.linyuvoKs52;
-    }
-    if (_ks42Pattern.hasMatch(combined)) {
-      return VrVerifiedControllerProfile.linyuvoKs42;
-    }
-    if (_ks31Pattern.hasMatch(combined)) {
-      return VrVerifiedControllerProfile.linyuvoKs31;
-    }
-    if (combined.contains('vrlizate')) {
-      return combined.contains('pro')
-          ? VrVerifiedControllerProfile.linyuvoKs53
-          : VrVerifiedControllerProfile.linyuvoKs31;
-    }
-    if (combined.contains('linyuvo')) {
+    if ((vendorId == 0x057E &&
+            (productId == 0x2006 || productId == 0x2007)) ||
+        combined.contains('joy-con') ||
+        combined.contains('joycon')) {
       return VrVerifiedControllerProfile.linyuvoKs31;
     }
     return null;

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../utils/enums/vr_hardware_controller_kind.dart';
 import '../../utils/enums/vr_mini_controller_mode.dart';
+import '../models/vr_ks31_controller_standard.dart';
 import '../models/vr_mini_controller_config.dart';
 
 /// Shared persisted configuration, auto-detected hardware capabilities, and
@@ -31,6 +32,11 @@ class VrMiniControllerSettings extends ValueNotifier<VrMiniControllerConfig> {
       ValueNotifier<VrMiniControllerTelemetrySnapshot>(
         const VrMiniControllerTelemetrySnapshot(),
       );
+
+  /// Live Dual-Hand 6-axis IMU & inter-controller distance snapshot for
+  /// verified split pairs (official LinYuvo KS31 Dual-Hand Standard).
+  final ValueNotifier<VrDualHandSpatialState> dualHandState =
+      ValueNotifier<VrDualHandSpatialState>(VrDualHandSpatialState());
 
   /// Loads persisted configuration once; safe to call multiple times.
   Future<void> restore() async {
@@ -85,6 +91,16 @@ class VrMiniControllerSettings extends ValueNotifier<VrMiniControllerConfig> {
     unawaited(updateConfig(value.copyWith(swapTriggers: enabled)));
   }
 
+  void setSplitHoldRForLaser(bool enabled) {
+    unawaited(updateConfig(value.copyWith(splitHoldRForLaser: enabled)));
+  }
+
+  void setUnswapNintendoFaceButtons(bool enabled) {
+    unawaited(
+      updateConfig(value.copyWith(unswapNintendoFaceButtons: enabled)),
+    );
+  }
+
   /// Cycles between [VrMiniControllerMode.pointer] and
   /// [VrMiniControllerMode.retroGamepad].
   VrMiniControllerMode toggleMode() {
@@ -105,6 +121,10 @@ class VrMiniControllerSettings extends ValueNotifier<VrMiniControllerConfig> {
     liveTelemetry.value = snapshot;
   }
 
+  void reportDualHandState(VrDualHandSpatialState state) {
+    dualHandState.value = state;
+  }
+
   @visibleForTesting
   void resetForTesting([
     VrMiniControllerConfig config = const VrMiniControllerConfig(),
@@ -113,5 +133,6 @@ class VrMiniControllerSettings extends ValueNotifier<VrMiniControllerConfig> {
     value = config;
     detectedController.value = const VrDetectedHardwareController();
     liveTelemetry.value = const VrMiniControllerTelemetrySnapshot();
+    dualHandState.value = VrDualHandSpatialState();
   }
 }

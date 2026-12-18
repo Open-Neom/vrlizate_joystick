@@ -8,8 +8,10 @@ import '../../utils/enums/remote_controller_mode.dart';
 import '../../utils/enums/vr_hardware_controller_kind.dart';
 import '../../utils/enums/vr_mini_controller_mode.dart';
 import '../models/remote_controller_state.dart';
+import '../models/vr_ks31_controller_standard.dart';
 import '../models/vr_mini_controller_config.dart';
 import '../models/vr_verified_controller_profile.dart';
+import 'vr_dual_hand_imu_fusion.dart';
 import 'vr_hardware_controller_channel.dart';
 import 'vr_mini_controller_settings.dart';
 
@@ -49,11 +51,19 @@ class VrMiniControllerMapper {
   VrMiniControllerMapper({
     VrMiniControllerConfig? configOverride,
     VrMiniControllerSettings? settings,
+    DateTime Function()? clock,
   }) : _configOverride = configOverride,
-       _settings = settings ?? VrMiniControllerSettings.instance;
+       _settings = settings ?? VrMiniControllerSettings.instance,
+       _clock = clock ?? DateTime.now,
+       dualHandFusion = VrDualHandImuFusion(clock: clock);
 
   final VrMiniControllerConfig? _configOverride;
   final VrMiniControllerSettings _settings;
+  final DateTime Function() _clock;
+
+  /// Dual 6-axis IMU complementary fusion + inter-controller distance tracker
+  /// for split Dual-Hand pairs (official LinYuvo KS31 Standard).
+  final VrDualHandImuFusion dualHandFusion;
 
   VrMiniControllerConfig get config => _configOverride ?? _settings.value;
 
@@ -111,6 +121,25 @@ class VrMiniControllerMapper {
   bool _walkShiftHeld = false;
   bool _walkShiftMoved = false;
 
+  // Official LinYuvo KS31 Dual-Hand spatial & ergonomic state.
+  bool _laserHeld = false;
+  bool _laserLatched = false;
+  DateTime? _lastRightBumperPressAt;
+  final VrControllerHand _laserHand = VrControllerHand.right;
+  bool _leftGripHeld = false;
+  bool _rightGripHeld = false;
+  bool _sprintHeld = false;
+  bool _l3Held = false;
+  bool _r3Held = false;
+  bool _passthroughToggled = false;
+  int _passthroughCommandRevision = 0;
+  bool _dpadKeyUp = false;
+  bool _dpadKeyDown = false;
+  bool _dpadKeyLeft = false;
+  bool _dpadKeyRight = false;
+  VrKs31Button? _lastKs31Button;
+  VrKs31Action? _lastKs31Action;
+
   // Computed outputs after deadzone & orientation transforms.
   double _rawX = 0.0;
   double _rawY = 0.0;
@@ -131,12 +160,56 @@ class VrMiniControllerMapper {
   bool get isPointerActive => _pointerActive;
   bool get isGyroPointerActive => _gyroPointerActive;
   bool get isWalkShiftHeld => _walkShiftHeld;
+  bool get isLaserHeld => _laserHeld;
+  bool get isLaserLatched => _laserLatched;
+  bool get isSprintHeld => _sprintHeld;
+  bool get isLeftGripHeld => _leftGripHeld;
+  bool get isRightGripHeld => _rightGripHeld;
+  bool get isPassthroughToggled => _passthroughToggled;
+  VrKs31Button? get lastKs31Button => _lastKs31Button;
+  VrKs31Action? get lastKs31Action => _lastKs31Action;
   double get stickX => _stickX;
   double get stickY => _stickY;
   double get lookX => _lookX;
   double get lookY => _lookY;
   double get laserX => _laserX;
   double get laserY => _laserY;
+
+  /// Current fused Dual-Hand 6-axis pose, laser state, and inter-controller
+  /// separation distance (for official LinYuvo KS31 / split pairs).
+  VrDualHandSpatialState get dualHandState => dualHandFusion.snapshot(
+    laserActive: _pointerActive,
+    laserHeld: _laserHeld,
+    laserLatched: _laserLatched,
+    laserHand: _laserHand,
+    laserX: _laserX,
+    laserY: _laserY,
+    leftGripPressed: _leftGripHeld,
+    rightGripPressed: _rightGripHeld,
+    sprintHeld: _sprintHeld,
+    passthroughToggled: _passthroughToggled,
+    lastButton: _lastKs31Button,
+    lastAction: _lastKs31Action,
+  );
+
+  /// Feeds an optical RGB LED ring distance measurement (from the visor rear
+  /// camera) into the Dual-Hand fusion estimator and publishes updated state.
+  void applyOpticalControllerDistance({
+    required double distanceMeters,
+    required double confidence,
+    vm.Vector3? leftPositionMeters,
+    vm.Vector3? rightPositionMeters,
+    DateTime? timestamp,
+  }) {
+    dualHandFusion.applyOpticalObservation(
+      distanceMeters: distanceMeters,
+      confidence: confidence,
+      leftPositionMeters: leftPositionMeters,
+      rightPositionMeters: rightPositionMeters,
+      timestamp: timestamp,
+    );
+    _settings.reportDualHandState(dualHandState);
+  }
 
   /// Clears all held axes, gyro laser offset, and buttons.
   void reset({VrGamepadDriver? driver}) {
@@ -158,6 +231,13 @@ class VrMiniControllerMapper {
     _isTriggerPressed = _isActionPressed = _recenterPulse = false;
     _airMousePrimaryDown = _airMouseSecondaryDown = false;
     _walkShiftHeld = _walkShiftMoved = false;
+    _laserHeld = _laserLatched = false;
+    _lastRightBumperPressAt = null;
+    _leftGripHeld = _rightGripHeld = _sprintHeld = _l3Held = _r3Held = false;
+    _dpadKeyUp = _dpadKeyDown = _dpadKeyLeft = _dpadKeyRight = false;
+    _lastKs31Button = null;
+    _lastKs31Action = null;
+    dualHandFusion.reset();
     _rawX = _rawY = _mappedX = _mappedY = 0.0;
     _stickX = _stickY = _lookX = _lookY = _laserX = _laserY = 0.0;
     _pointerActive = false;
@@ -241,10 +321,15 @@ class VrMiniControllerMapper {
       _ensureDetectedUpgrade(
         deviceId: event.deviceId,
         name: event.deviceName,
+        vendorId: event.vendorId,
+        productId: event.productId,
         hasGyroscope: true,
+        leftImuConnected: hand == VrControllerHand.left,
+        rightImuConnected: hand == VrControllerHand.right,
+        hasAccelerometer: event.hasAccel,
         hand: hand,
       );
-      return _handleGyroSample(event, driver: driver);
+      return _handleGyroSample(event, hand: hand, driver: driver);
     }
 
     if (event.kind == VrRawHardwareEventKind.airMouse) {
@@ -382,8 +467,18 @@ class VrMiniControllerMapper {
       _ensureDetectedUpgrade(
         deviceId: event.deviceId,
         name: event.deviceName,
+        vendorId: event.vendorId,
+        productId: event.productId,
         hand: keyHand,
       );
+    }
+    if (_isSplitDualHandActive && keyHand != VrControllerHand.none) {
+      final handled = _handleSplitDualHandKey(
+        event,
+        hand: keyHand,
+        driver: driver,
+      );
+      if (handled) return true;
     }
     final token = event.isVrParkKey
         ? _vrParkToken(keyCode) ?? _tokenFromAndroidKeyCode(keyCode)
@@ -411,6 +506,11 @@ class VrMiniControllerMapper {
   bool get _isDualStickActive =>
       config.autoDetectProfile && effectiveKind.hasDualStick;
 
+  bool get _isSplitDualHandActive =>
+      config.autoDetectProfile &&
+      (effectiveKind == VrHardwareControllerKind.dualHandSplitGyro ||
+          _detected.isSplitPair);
+
   bool get _isSingleStickPointerMode =>
       !_isDualStickActive &&
       effectiveKind != VrHardwareControllerKind.airMouseGyro &&
@@ -418,7 +518,240 @@ class VrMiniControllerMapper {
 
   VrControllerHand _resolveHand(VrRawHardwareControllerEvent event) {
     if (event.hand != VrControllerHand.none) return event.hand;
-    return VrControllerHand.infer(name: event.deviceName);
+    return VrControllerHand.infer(
+      name: event.deviceName,
+      vendorId: event.vendorId,
+      productId: event.productId,
+    );
+  }
+
+  bool _shouldUnswapNintendoFace(VrRawHardwareControllerEvent event) {
+    if (!config.unswapNintendoFaceButtons) return false;
+    return event.vendorId == VrKs31StandardSpec.nintendoVendorId ||
+        _detected.vendorId == VrKs31StandardSpec.nintendoVendorId ||
+        _detected.verifiedProfile?.usesNintendoPrintedFaceLayout == true ||
+        _isSplitDualHandActive;
+  }
+
+  bool _handleSplitDualHandKey(
+    VrRawHardwareControllerEvent event, {
+    required VrControllerHand hand,
+    required VrGamepadDriver? driver,
+  }) {
+    if (event.repeatCount > 0 && event.pressed) return true;
+    final keyCode = event.keyCode!;
+    final spec = VrKs31StandardSpec.resolveFromAndroidKeyCode(
+      hand: hand,
+      keyCode: keyCode,
+      unswapNintendoFace: _shouldUnswapNintendoFace(event),
+    );
+    if (spec == null || spec.isOsReserved) return false;
+
+    final pressed = event.pressed;
+    final rawLabel = event.keyLabel ?? 'KEYCODE_$keyCode';
+    _lastKs31Button = spec.button;
+    _lastKs31Action = spec.action;
+
+    switch (spec.button) {
+      case VrKs31Button.a:
+        _btnA = pressed;
+        if (_pointerActive) _isTriggerPressed = pressed;
+        driver?.updateButton(VrGamepadButton.a, pressed);
+      case VrKs31Button.b:
+        _btnB = pressed;
+        _isActionPressed = pressed;
+        driver?.updateButton(VrGamepadButton.b, pressed);
+      case VrKs31Button.x:
+        _btnX = pressed;
+        driver?.updateButton(VrGamepadButton.x, pressed);
+      case VrKs31Button.y:
+        _btnY = pressed;
+        driver?.updateButton(VrGamepadButton.y, pressed);
+      case VrKs31Button.r:
+        _btnR = pressed;
+        _laserHeld = pressed;
+        if (pressed) {
+          final now = _clock();
+          final prev = _lastRightBumperPressAt;
+          if (prev != null &&
+              now.difference(prev) <=
+                  VrKs31StandardSpec.laserLatchDoubleTapWindow) {
+            _laserLatched = !_laserLatched;
+            _lastRightBumperPressAt = null;
+          } else {
+            _lastRightBumperPressAt = now;
+          }
+          _syncSplitLaserActivation(driver: driver);
+        } else {
+          _syncSplitLaserActivation(driver: driver);
+        }
+      case VrKs31Button.zr:
+        _btnZR = pressed;
+        _throttle = pressed ? 1.0 : 0.0;
+        _isTriggerPressed = pressed;
+        driver?.updateTrigger(VrGamepadButton.r2, pressed ? 1.0 : 0.0);
+      case VrKs31Button.l:
+        _btnL = pressed;
+        driver?.updateSemanticAction(
+          VrKs31Action.navigateBack.semanticId,
+          pressed,
+        );
+      case VrKs31Button.zl:
+        _btnZL = pressed;
+        _leftGripHeld = pressed;
+        _brake = pressed ? 1.0 : 0.0;
+        driver?.updateTrigger(VrGamepadButton.l2, pressed ? 1.0 : 0.0);
+        driver?.updateSemanticAction(
+          VrKs31Action.gripLeft.semanticId,
+          pressed,
+        );
+      case VrKs31Button.slLeft:
+        if (pressed) {
+          _passthroughToggled = !_passthroughToggled;
+          _passthroughCommandRevision++;
+        }
+        driver?.updateSemanticAction(
+          VrKs31Action.passthroughToggle.semanticId,
+          pressed,
+        );
+      case VrKs31Button.srLeft:
+      case VrKs31Button.srRight:
+        driver?.updateSemanticAction(
+          VrKs31Action.navigateForward.semanticId,
+          pressed,
+        );
+      case VrKs31Button.slRight:
+        _rightGripHeld = pressed;
+        driver?.updateSemanticAction(
+          VrKs31Action.gripRight.semanticId,
+          pressed,
+        );
+      case VrKs31Button.plus:
+        driver?.updateSemanticAction(
+          VrKs31Action.openMenu.semanticId,
+          pressed,
+        );
+      case VrKs31Button.minus:
+        driver?.updateSemanticAction(
+          VrKs31Action.openSettings.semanticId,
+          pressed,
+        );
+      case VrKs31Button.capture:
+        driver?.updateSemanticAction(
+          VrKs31Action.voiceAssistant.semanticId,
+          pressed,
+        );
+      case VrKs31Button.l3:
+        _l3Held = pressed;
+        _sprintHeld = pressed;
+        if (pressed && _r3Held) {
+          _lastKs31Action = VrKs31Action.calibrateSpan;
+          dualHandFusion.calibrateSpanFromCurrentPose();
+          driver?.updateSemanticAction(
+            VrKs31Action.calibrateSpan.semanticId,
+            true,
+          );
+        } else {
+          driver?.updateSemanticAction(
+            VrKs31Action.sprintTurbo.semanticId,
+            pressed,
+          );
+        }
+      case VrKs31Button.r3:
+        _r3Held = pressed;
+        if (pressed) {
+          if (_l3Held) {
+            _lastKs31Action = VrKs31Action.calibrateSpan;
+            dualHandFusion.calibrateSpanFromCurrentPose();
+            driver?.updateSemanticAction(
+              VrKs31Action.calibrateSpan.semanticId,
+              true,
+            );
+          } else {
+            dualHandFusion.recenter();
+          }
+          _laserX = 0.0;
+          _laserY = 0.0;
+          _recenterPulse = true;
+          final keepPointer = _laserHeld || _laserLatched;
+          _pointerActive = keepPointer;
+          _gyroPointerActive = keepPointer;
+          driver?.updatePointer(0.0, 0.0, active: keepPointer);
+          driver?.pulseRecenter();
+        }
+      case VrKs31Button.dpadUp:
+        _dpadKeyUp = pressed;
+        _hatY = (_dpadKeyUp ? 1.0 : 0.0) - (_dpadKeyDown ? 1.0 : 0.0);
+        driver?.updateSemanticAction(
+          VrKs31Action.scrollUp.semanticId,
+          pressed,
+        );
+      case VrKs31Button.dpadDown:
+        _dpadKeyDown = pressed;
+        _hatY = (_dpadKeyUp ? 1.0 : 0.0) - (_dpadKeyDown ? 1.0 : 0.0);
+        driver?.updateSemanticAction(
+          VrKs31Action.scrollDown.semanticId,
+          pressed,
+        );
+      case VrKs31Button.dpadLeft:
+        _dpadKeyLeft = pressed;
+        _hatX = (_dpadKeyRight ? 1.0 : 0.0) - (_dpadKeyLeft ? 1.0 : 0.0);
+        driver?.updateSemanticAction(
+          VrKs31Action.navigateBack.semanticId,
+          pressed,
+        );
+      case VrKs31Button.dpadRight:
+        _dpadKeyRight = pressed;
+        _hatX = (_dpadKeyRight ? 1.0 : 0.0) - (_dpadKeyLeft ? 1.0 : 0.0);
+        driver?.updateSemanticAction(
+          VrKs31Action.navigateForward.semanticId,
+          pressed,
+        );
+      case VrKs31Button.home:
+        return false;
+    }
+
+    final actionLabel = switch (_lastKs31Action!) {
+      VrKs31Action.laserHold => _laserLatched
+          ? 'Láser 3DoF FIJADO (2×R)'
+          : (_laserHeld ? 'Láser 3DoF ACTIVO (R)' : 'Láser 3DoF OFF'),
+      VrKs31Action.calibrateSpan =>
+        'Separación calibrada (${(dualHandFusion.calibratedRestingSpanMeters * 100).toStringAsFixed(0)} cm)',
+      _ => _lastKs31Action!.labelEs,
+    };
+
+    _settings.reportDualHandState(dualHandState);
+    _publishTelemetry(
+      rawLabel: '${spec.printedLabel} · $rawLabel',
+      androidKeyCode: keyCode,
+      actionLabel: actionLabel,
+    );
+    return true;
+  }
+
+  void _syncSplitLaserActivation({required VrGamepadDriver? driver}) {
+    final cfg = config;
+    final active =
+        cfg.useGyroPointer &&
+        (!cfg.splitHoldRForLaser || _laserHeld || _laserLatched);
+    if (active) {
+      final aim = dualHandFusion.computeLaserOffset(
+        hand: _laserHand,
+        sensitivity: cfg.gyroSensitivity,
+        rangeX: cfg.pointerRangeX,
+        rangeY: cfg.pointerRangeY,
+        invertY: cfg.invertY,
+      );
+      _laserX = aim.laserX;
+      _laserY = aim.laserY;
+      _pointerActive = true;
+      _gyroPointerActive = true;
+      driver?.updatePointer(_laserX, _laserY, active: true);
+    } else {
+      _pointerActive = false;
+      _gyroPointerActive = false;
+      driver?.updatePointer(0.0, 0.0, active: false);
+    }
   }
 
   void _applyAnalogTriggers({
@@ -449,19 +782,31 @@ class VrMiniControllerMapper {
   void _ensureDetectedUpgrade({
     int? deviceId,
     String? name,
+    int vendorId = 0,
+    int productId = 0,
     bool hasLeftStick = false,
     bool hasRightStick = false,
     bool hasDpadHat = false,
     bool hasAnalogTriggers = false,
     bool hasGyroscope = false,
+    bool leftImuConnected = false,
+    bool rightImuConnected = false,
+    bool hasAccelerometer = false,
     bool isAirMouse = false,
     VrControllerHand hand = VrControllerHand.none,
   }) {
+    final mergedVendor = vendorId != 0 ? vendorId : _detected.vendorId;
+    final mergedProduct = productId != 0 ? productId : _detected.productId;
     final mergedLeft = _detected.hasLeftStick || hasLeftStick;
     final mergedRight = _detected.hasRightStick || hasRightStick;
     final mergedHat = _detected.hasDpadHat || hasDpadHat;
     final mergedTriggers = _detected.hasAnalogTriggers || hasAnalogTriggers;
     final mergedGyro = _detected.hasGyroscope || hasGyroscope;
+    final mergedLeftImu = _detected.leftImuConnected || leftImuConnected;
+    final mergedRightImu = _detected.rightImuConnected || rightImuConnected;
+    final mergedDualImu =
+        _detected.hasDualImu || (mergedLeftImu && mergedRightImu);
+    final mergedAccel = _detected.hasAccelerometer || hasAccelerometer;
     final mergedAirMouse = _detected.isAirMouse || isAirMouse;
     final mergedLeftHand =
         _detected.leftHandConnected || hand == VrControllerHand.left;
@@ -483,6 +828,8 @@ class VrMiniControllerMapper {
         VrVerifiedControllerProfile.match(
           name: resolvedName,
           secondaryName: mergedRightName ?? mergedLeftName,
+          vendorId: mergedVendor,
+          productId: mergedProduct,
         );
     final mergedSplit =
         _detected.isSplitPair ||
@@ -492,8 +839,8 @@ class VrMiniControllerMapper {
     final nextKind = VrDetectedHardwareController.classify(
       name: resolvedName,
       secondaryName: mergedRightName ?? mergedLeftName,
-      vendorId: _detected.vendorId,
-      productId: _detected.productId,
+      vendorId: mergedVendor,
+      productId: mergedProduct,
       hasLeftStick: mergedLeft,
       hasRightStick: mergedRight,
       hasGyroscope: mergedGyro,
@@ -504,8 +851,8 @@ class VrMiniControllerMapper {
     final next = VrDetectedHardwareController(
       deviceId: deviceId ?? _detected.deviceId,
       name: resolvedName,
-      vendorId: _detected.vendorId,
-      productId: _detected.productId,
+      vendorId: mergedVendor,
+      productId: mergedProduct,
       kind: nextKind,
       verifiedProfile: verifiedProfile,
       hasLeftStick: mergedLeft,
@@ -521,6 +868,10 @@ class VrMiniControllerMapper {
       rightHandConnected: mergedRightHand,
       leftDeviceName: mergedLeftName,
       rightDeviceName: mergedRightName,
+      leftImuConnected: mergedLeftImu,
+      rightImuConnected: mergedRightImu,
+      hasDualImu: mergedDualImu,
+      hasAccelerometer: mergedAccel,
     );
     if (next != _detected) {
       _detected = next;
@@ -530,13 +881,72 @@ class VrMiniControllerMapper {
 
   bool _handleGyroSample(
     VrRawHardwareControllerEvent event, {
+    required VrControllerHand hand,
     required VrGamepadDriver? driver,
   }) {
     final cfg = config;
-    if (!cfg.useGyroPointer) return false;
     final dt = event.dtSeconds.clamp(0.0, 0.05);
     if (dt <= 0.0) return false;
 
+    // Dual-Hand Split controllers (LinYuvo KS31 / KS42 / KS52 / Joy-Con L+R):
+    // ALWAYS fuse BOTH Left & Right 6-axis IMUs (Gyro + Accelerometer) into
+    // real-time spatial hand poses and inter-controller distance, while gating
+    // the visible 3DoF laser beam on Hold R (or double-tap R latch).
+    if (_isSplitDualHandActive || hand != VrControllerHand.none) {
+      final effectiveHand = hand != VrControllerHand.none
+          ? hand
+          : VrControllerHand.right;
+      dualHandFusion.ingestSample(
+        hand: effectiveHand,
+        gyroX: event.gyroX,
+        gyroY: event.gyroY,
+        gyroZ: event.gyroZ,
+        accelX: event.accelX,
+        accelY: event.accelY,
+        accelZ: event.accelZ,
+        hasAccel: event.hasAccel,
+        dtSeconds: dt,
+      );
+
+      final laserAllowed =
+          cfg.useGyroPointer &&
+          (!cfg.splitHoldRForLaser || _laserHeld || _laserLatched);
+      final primaryLaserHand =
+          dualHandFusion.rightImuActive ? _laserHand : VrControllerHand.left;
+
+      if (laserAllowed && effectiveHand == primaryLaserHand) {
+        final aim = dualHandFusion.computeLaserOffset(
+          hand: primaryLaserHand,
+          sensitivity: cfg.gyroSensitivity,
+          rangeX: cfg.pointerRangeX,
+          rangeY: cfg.pointerRangeY,
+          invertY: cfg.invertY,
+        );
+        _laserX = aim.laserX;
+        _laserY = aim.laserY;
+        _pointerActive = true;
+        _gyroPointerActive = true;
+        driver?.updatePointer(_laserX, _laserY, active: true);
+      } else if (!laserAllowed && _gyroPointerActive) {
+        _pointerActive = false;
+        _gyroPointerActive = false;
+        driver?.updatePointer(0.0, 0.0, active: false);
+      }
+
+      final spatial = dualHandState;
+      _settings.reportDualHandState(spatial);
+      _publishTelemetry(
+        rawLabel: effectiveHand == VrControllerHand.left
+            ? 'IMU IZQ 6-EJES'
+            : 'IMU DER 6-EJES',
+        actionLabel: _pointerActive
+            ? 'Láser 3DoF (${_laserX.toStringAsFixed(2)}, ${_laserY.toStringAsFixed(2)}) · ${spatial.interControllerDistanceCm.toStringAsFixed(0)} cm'
+            : 'Dual-IMU · Sep. ${spatial.interControllerDistanceCm.toStringAsFixed(0)} cm (Mantén R para Láser)',
+      );
+      return true;
+    }
+
+    if (!cfg.useGyroPointer) return false;
     final gx = event.gyroX;
     final gy = event.gyroY;
     if (gx.abs() < 0.015 && gy.abs() < 0.015) return false;
@@ -649,9 +1059,15 @@ class VrMiniControllerMapper {
     final effectiveMode = isPointerOnly
         ? RemoteControllerMode.laser
         : (preferredMode ?? RemoteControllerMode.joystick);
+    final spatial = dualHandState;
+    final orientation = spatial.rightHand.imuActive
+        ? spatial.rightHand.orientation
+        : (spatial.leftHand.imuActive
+              ? spatial.leftHand.orientation
+              : vm.Quaternion.identity());
 
     return RemoteControllerState(
-      orientation: vm.Quaternion.identity(),
+      orientation: orientation,
       mode: effectiveMode,
       isTriggerPressed:
           _isTriggerPressed || _btnA || (_btnR && !_isDualStickActive),
@@ -664,6 +1080,8 @@ class VrMiniControllerMapper {
       btnR: _btnR,
       btnZL: _btnZL,
       btnZR: _btnZR,
+      btnGrip: _leftGripHeld || _rightGripHeld,
+      stickClick: _l3Held || _r3Held,
       stickX: _stickX,
       stickY: _stickY,
       moveAtEdge: !_isDualStickActive && _usingAnalogSource && mag >= 0.88,
@@ -672,13 +1090,28 @@ class VrMiniControllerMapper {
       dpadX: dpadX,
       dpadY: dpadY,
       steering: _stickX,
-      throttle: _throttle > 0.05 ? _throttle : (_btnR ? 1.0 : 0.0),
-      brake: _brake > 0.05 ? _brake : (_btnL ? 1.0 : 0.0),
+      throttle: _throttle > 0.05
+          ? _throttle
+          : (_isSplitDualHandActive
+                ? (_btnZR ? 1.0 : 0.0)
+                : (_btnR ? 1.0 : 0.0)),
+      brake: _brake > 0.05
+          ? _brake
+          : (_isSplitDualHandActive
+                ? (_btnZL ? 1.0 : 0.0)
+                : (_btnL ? 1.0 : 0.0)),
       laserX: pointerOn ? _laserX : 0.0,
       laserY: pointerOn ? _laserY : 0.0,
       laserSlideActive: pointerOn,
       pointerPoseReady: pointerOn || isPointerOnly,
       controllerVisible: pointerOn || isPointerOnly,
+      motionAvailable:
+          dualHandFusion.leftImuActive ||
+          dualHandFusion.rightImuActive ||
+          _gyroPointerActive,
+      passthroughMix: _passthroughToggled ? 1.0 : 0.0,
+      passthroughActive: _passthroughToggled,
+      passthroughCommandRevision: _passthroughCommandRevision,
       recenter: recenter,
       isNeutralized: false,
     );
@@ -1173,7 +1606,16 @@ class VrMiniControllerMapper {
         lastMappedAction: actionLabel,
         deviceName: _deviceName,
         nativeAxisSeen: _nativeAxisSeen,
-        updatedAt: DateTime.now(),
+        updatedAt: _clock(),
+        leftImuActive: dualHandFusion.leftImuActive,
+        rightImuActive: dualHandFusion.rightImuActive,
+        laserHeld: _laserHeld,
+        laserLatched: _laserLatched,
+        interControllerDistanceMeters:
+            dualHandFusion.interControllerDistanceMeters,
+        distanceSource: dualHandFusion.distanceSource,
+        lastKs31Button: _lastKs31Button,
+        lastKs31Action: _lastKs31Action,
       ),
     );
   }

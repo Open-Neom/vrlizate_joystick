@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../utils/enums/vr_hardware_controller_kind.dart';
 import '../../utils/enums/vr_mini_controller_mode.dart';
+import 'vr_ks31_controller_standard.dart';
 
 /// Persisted user configuration for external Bluetooth/USB VR controllers
 /// (mini 1-stick remotes, PS4/PS5/Xbox/8BitDo dual-stick gamepads, and 3DoF
@@ -22,6 +23,8 @@ class VrMiniControllerConfig {
     this.stickDeadzone = 0.16,
     this.pointerRangeX = 0.78,
     this.pointerRangeY = 0.62,
+    this.splitHoldRForLaser = true,
+    this.unswapNintendoFaceButtons = true,
   });
 
   /// Mini-controller mode used for 1-stick VR remotes (or when
@@ -71,6 +74,17 @@ class VrMiniControllerConfig {
   /// Maximum vertical head-relative laser span in pointer/gyro modes.
   final double pointerRangeY;
 
+  /// Official VRlizate KS31 Dual-Hand laser rule: when `true` (default),
+  /// holding `R` activates the 3DoF gyro laser immediately (0 ms) and releasing
+  /// `R` hides it (double-tapping `R` latches laser ON/OFF). Set `false` for
+  /// always-on gyro aiming.
+  final bool splitHoldRForLaser;
+
+  /// When `true` (default), inverts Android's `Vendor_057e_Product_2007.kl`
+  /// Xbox remap on split Joy-Con / LinYuvo KS31 controllers so `A/B/X/Y` match
+  /// the physical letters printed on the controller.
+  final bool unswapNintendoFaceButtons;
+
   VrMiniControllerConfig copyWith({
     VrMiniControllerMode? mode,
     bool? autoDetectProfile,
@@ -85,6 +99,8 @@ class VrMiniControllerConfig {
     double? stickDeadzone,
     double? pointerRangeX,
     double? pointerRangeY,
+    bool? splitHoldRForLaser,
+    bool? unswapNintendoFaceButtons,
   }) => VrMiniControllerConfig(
     mode: mode ?? this.mode,
     autoDetectProfile: autoDetectProfile ?? this.autoDetectProfile,
@@ -100,10 +116,13 @@ class VrMiniControllerConfig {
     stickDeadzone: (stickDeadzone ?? this.stickDeadzone).clamp(0.02, 0.45),
     pointerRangeX: (pointerRangeX ?? this.pointerRangeX).clamp(0.25, 1.0),
     pointerRangeY: (pointerRangeY ?? this.pointerRangeY).clamp(0.25, 1.0),
+    splitHoldRForLaser: splitHoldRForLaser ?? this.splitHoldRForLaser,
+    unswapNintendoFaceButtons:
+        unswapNintendoFaceButtons ?? this.unswapNintendoFaceButtons,
   );
 
   Map<String, dynamic> toJson() => {
-    'schemaVersion': 2,
+    'schemaVersion': 3,
     'mode': mode.id,
     'autoDetectProfile': autoDetectProfile,
     'useGyroPointer': useGyroPointer,
@@ -117,6 +136,8 @@ class VrMiniControllerConfig {
     'stickDeadzone': stickDeadzone,
     'pointerRangeX': pointerRangeX,
     'pointerRangeY': pointerRangeY,
+    'splitHoldRForLaser': splitHoldRForLaser,
+    'unswapNintendoFaceButtons': unswapNintendoFaceButtons,
   };
 
   factory VrMiniControllerConfig.fromJson(Map<String, dynamic> json) {
@@ -142,6 +163,8 @@ class VrMiniControllerConfig {
       stickDeadzone: readNum('stickDeadzone', 0.16, 0.02, 0.45),
       pointerRangeX: readNum('pointerRangeX', 0.78, 0.25, 1.0),
       pointerRangeY: readNum('pointerRangeY', 0.62, 0.25, 1.0),
+      splitHoldRForLaser: json['splitHoldRForLaser'] != false,
+      unswapNintendoFaceButtons: json['unswapNintendoFaceButtons'] != false,
     );
   }
 
@@ -160,7 +183,9 @@ class VrMiniControllerConfig {
       other.vrParkShortcuts == vrParkShortcuts &&
       other.stickDeadzone == stickDeadzone &&
       other.pointerRangeX == pointerRangeX &&
-      other.pointerRangeY == pointerRangeY;
+      other.pointerRangeY == pointerRangeY &&
+      other.splitHoldRForLaser == splitHoldRForLaser &&
+      other.unswapNintendoFaceButtons == unswapNintendoFaceButtons;
 
   @override
   int get hashCode => Object.hash(
@@ -177,6 +202,8 @@ class VrMiniControllerConfig {
     stickDeadzone,
     pointerRangeX,
     pointerRangeY,
+    splitHoldRForLaser,
+    unswapNintendoFaceButtons,
   );
 }
 
@@ -203,6 +230,15 @@ class VrMiniControllerTelemetrySnapshot {
     this.deviceName,
     this.nativeAxisSeen = false,
     this.updatedAt,
+    this.leftImuActive = false,
+    this.rightImuActive = false,
+    this.laserHeld = false,
+    this.laserLatched = false,
+    this.interControllerDistanceMeters =
+        VrKs31StandardSpec.defaultRestingSpanMeters,
+    this.distanceSource = VrControllerDistanceSource.calibratedDefault,
+    this.lastKs31Button,
+    this.lastKs31Action,
   });
 
   final double rawX;
@@ -223,4 +259,12 @@ class VrMiniControllerTelemetrySnapshot {
   final String? deviceName;
   final bool nativeAxisSeen;
   final DateTime? updatedAt;
+  final bool leftImuActive;
+  final bool rightImuActive;
+  final bool laserHeld;
+  final bool laserLatched;
+  final double interControllerDistanceMeters;
+  final VrControllerDistanceSource distanceSource;
+  final VrKs31Button? lastKs31Button;
+  final VrKs31Action? lastKs31Action;
 }

@@ -578,7 +578,17 @@ void main() {
       expect(spatial.lookX, closeTo(-0.7, 1e-4));
       expect(spatial.lookY, closeTo(0.3, 1e-4));
 
-      // 4. Right hand 6-axis gyro steers 3DoF laser pointer simultaneously.
+      // 4. Right hand 6-axis gyro updates Dual-IMU immediately, and holding R
+      //    activates the 3DoF laser pointer cleanly (official KS31/Dual-Hand standard).
+      adapter.debugHandleNativeEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 22,
+          deviceName: 'LinYuvo KS52 (R)',
+          hand: VrControllerHand.right,
+          keyCode: 103, // R bumper -> hold to activate 3DoF laser
+          pressed: true,
+        ),
+      );
       adapter.debugHandleNativeEvent(
         const VrRawHardwareControllerEvent.gyro(
           deviceId: 22,

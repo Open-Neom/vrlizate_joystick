@@ -120,6 +120,10 @@ class VrDetectedHardwareController {
     this.rightHandConnected = false,
     this.leftDeviceName,
     this.rightDeviceName,
+    this.leftImuConnected = false,
+    this.rightImuConnected = false,
+    this.hasDualImu = false,
+    this.hasAccelerometer = false,
   });
 
   final int? deviceId;
@@ -144,6 +148,10 @@ class VrDetectedHardwareController {
   final bool rightHandConnected;
   final String? leftDeviceName;
   final String? rightDeviceName;
+  final bool leftImuConnected;
+  final bool rightImuConnected;
+  final bool hasDualImu;
+  final bool hasAccelerometer;
 
   bool get isConnected => kind != VrHardwareControllerKind.unknown;
 
@@ -195,6 +203,8 @@ class VrDetectedHardwareController {
         VrVerifiedControllerProfile.match(
           name: name,
           secondaryName: secondaryName,
+          vendorId: vendorId,
+          productId: productId,
         );
     final lower = '${name ?? ''} ${secondaryName ?? ''}'.toLowerCase();
 
@@ -311,6 +321,7 @@ class VrDetectedHardwareController {
     if (verifiedProfile?.hasMechanicalButtons == true) 'Botones Mecánicos',
     if (hasGyroscope || verifiedProfile?.hasGyroscope == true)
       'Giroscopio 6-Ejes',
+    if (hasDualImu) 'Dual-IMU Izq+Der',
     if (isAirMouse) 'Air Mouse 3DoF',
     if (hasDpadHat) 'D-Pad',
     if (hasAnalogTriggers || verifiedProfile?.hasHallLinearTriggers == true)
@@ -341,10 +352,14 @@ class VrDetectedHardwareController {
       other.leftHandConnected == leftHandConnected &&
       other.rightHandConnected == rightHandConnected &&
       other.leftDeviceName == leftDeviceName &&
-      other.rightDeviceName == rightDeviceName;
+      other.rightDeviceName == rightDeviceName &&
+      other.leftImuConnected == leftImuConnected &&
+      other.rightImuConnected == rightImuConnected &&
+      other.hasDualImu == hasDualImu &&
+      other.hasAccelerometer == hasAccelerometer;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     deviceId,
     name,
     vendorId,
@@ -364,5 +379,9 @@ class VrDetectedHardwareController {
     rightHandConnected,
     leftDeviceName,
     rightDeviceName,
-  );
+    leftImuConnected,
+    rightImuConnected,
+    hasDualImu,
+    hasAccelerometer,
+  ]);
 }
