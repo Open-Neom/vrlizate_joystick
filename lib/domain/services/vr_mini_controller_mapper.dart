@@ -571,6 +571,11 @@ class VrMiniControllerMapper {
         driver?.updateButton(VrGamepadButton.y, pressed);
       case VrKs31Button.r:
         _btnR = pressed;
+        _throttle = pressed ? 1.0 : 0.0;
+        _isTriggerPressed = pressed;
+        driver?.updateTrigger(VrGamepadButton.r2, pressed ? 1.0 : 0.0);
+      case VrKs31Button.zr:
+        _btnZR = pressed;
         _laserHeld = pressed;
         if (pressed) {
           final now = _clock();
@@ -587,11 +592,6 @@ class VrMiniControllerMapper {
         } else {
           _syncSplitLaserActivation(driver: driver);
         }
-      case VrKs31Button.zr:
-        _btnZR = pressed;
-        _throttle = pressed ? 1.0 : 0.0;
-        _isTriggerPressed = pressed;
-        driver?.updateTrigger(VrGamepadButton.r2, pressed ? 1.0 : 0.0);
       case VrKs31Button.l:
         _btnL = pressed;
         driver?.updateSemanticAction(
@@ -721,8 +721,8 @@ class VrMiniControllerMapper {
 
     final actionLabel = switch (_lastKs31Action!) {
       VrKs31Action.laserHold => _laserLatched
-          ? 'Láser 3DoF FIJADO (2×R)'
-          : (_laserHeld ? 'Láser 3DoF ACTIVO (R)' : 'Láser 3DoF OFF'),
+          ? 'Láser 3D FIJADO (2×ZR)'
+          : (_laserHeld ? 'Láser 3D ACTIVO (ZR)' : 'Láser 3D OFF'),
       VrKs31Action.calibrateSpan =>
         'Separación calibrada (${(dualHandFusion.calibratedRestingSpanMeters * 100).toStringAsFixed(0)} cm)',
       _ => _lastKs31Action!.labelEs,
@@ -950,8 +950,8 @@ class VrMiniControllerMapper {
             ? 'IMU IZQ 6-EJES'
             : 'IMU DER 6-EJES',
         actionLabel: _pointerActive
-            ? 'Láser 3DoF (${_laserX.toStringAsFixed(2)}, ${_laserY.toStringAsFixed(2)}) · ${spatial.interControllerDistanceCm.toStringAsFixed(0)} cm'
-            : 'Dual-IMU · Sep. ${spatial.interControllerDistanceCm.toStringAsFixed(0)} cm (Mantén R para Láser)',
+            ? 'Láser 3D (${_laserX.toStringAsFixed(2)}, ${_laserY.toStringAsFixed(2)}) · ${spatial.interControllerDistanceCm.toStringAsFixed(0)} cm'
+            : 'Dual-IMU · Sep. ${spatial.interControllerDistanceCm.toStringAsFixed(0)} cm (Mantén ZR para Láser)',
       );
       return true;
     }
@@ -1080,7 +1080,9 @@ class VrMiniControllerMapper {
       orientation: orientation,
       mode: effectiveMode,
       isTriggerPressed:
-          _isTriggerPressed || _btnA || (_btnR && !_isDualStickActive),
+          _isTriggerPressed ||
+          _btnA ||
+          (_btnR && (_isSplitDualHandActive || !_isDualStickActive)),
       isActionPressed: _isActionPressed || _btnB,
       btnA: _btnA || (isPointerOnly && _isTriggerPressed),
       btnB: _btnB || _isActionPressed,
@@ -1102,9 +1104,7 @@ class VrMiniControllerMapper {
       steering: _stickX,
       throttle: _throttle > 0.05
           ? _throttle
-          : (_isSplitDualHandActive
-                ? (_btnZR ? 1.0 : 0.0)
-                : (_btnR ? 1.0 : 0.0)),
+          : (_btnR ? 1.0 : 0.0),
       brake: _brake > 0.05
           ? _brake
           : (_isSplitDualHandActive

@@ -50,8 +50,8 @@ enum VrKs31Action {
   back('back', 'Atrás / Cerrar (B)'),
   primaryAction('primary_action', 'Acción / Modo (X)'),
   secondaryAction('secondary_action', 'Secundario / Contextual (Y)'),
-  laserHold('laser_hold', 'Activar Láser 3DoF (Mantener R · 2×R Fijar)'),
-  laserFire('laser_fire', 'Disparo / Clic Láser (ZR)'),
+  laserHold('laser_hold', 'Activar Láser 3D (Mantener ZR · 2×ZR Fijar)'),
+  laserFire('laser_fire', 'Clic / Interactuar con Láser (R / A)'),
   navigateBack('nav_back', 'Página / Categoría Anterior (L / ←)'),
   navigateForward('nav_forward', 'Página / Categoría Siguiente (SR / →)'),
   scrollUp('scroll_up', 'Subir / Scroll Arriba (↑)'),
@@ -139,7 +139,7 @@ abstract final class VrKs31StandardSpec {
   /// Default ergonomic resting separation between both hands (`34 cm`).
   static const double defaultRestingSpanMeters = 0.34;
 
-  /// Double-tap window on `R` to toggle 3DoF laser latch ON/OFF.
+  /// Double-tap window on `ZR` to toggle 3DoF laser latch ON/OFF.
   static const Duration laserLatchDoubleTapWindow = Duration(milliseconds: 320);
 
   /// Official Nintendo USB Vendor ID used by LinYuvo KS31 / Joy-Con firmware.
@@ -245,14 +245,14 @@ abstract final class VrKs31StandardSpec {
     VrKs31ButtonSpec(
       button: VrKs31Button.r,
       androidKeyCode: 103,
-      action: VrKs31Action.laserHold,
-      summaryEs: 'Mantener = Láser 3DoF ON (0 ms) · Doble toque = Fijar Láser',
+      action: VrKs31Action.laserFire,
+      summaryEs: 'Clic / Interactuar con el objeto apuntado / Disparo',
     ),
     VrKs31ButtonSpec(
       button: VrKs31Button.zr,
       androidKeyCode: 105,
-      action: VrKs31Action.laserFire,
-      summaryEs: 'Clic / Disparo primario Láser 3DoF / Acelerador',
+      action: VrKs31Action.laserHold,
+      summaryEs: 'Mantener = Láser 3D ON (0 ms) · Doble toque = Fijar Láser',
     ),
     VrKs31ButtonSpec(
       button: VrKs31Button.srRight,

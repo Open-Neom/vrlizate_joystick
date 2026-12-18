@@ -78,12 +78,21 @@ class _SingleHandImuFilter {
         }
         // Canonical VR controller frame (+X right, +Y up, +Z back toward user):
         // - Nose UP raises forward (-Z) toward sky -> nz < 0 -> +accelPitch
-        // - Rolling LEFT raises right edge (+X) toward sky -> nx > 0 -> -accelRoll
-        //   (matches Flutter Canvas rotate: negative = CCW/left, positive = CW/right)
+        // - Full 360° longitudinal barrel roll around Z:
+        //   * Buttons UP   -> (nx=0, ny=+1) -> 0°
+        //   * Rolled 90° R -> (nx=-1, ny=0) -> +90°
+        //   * Upside-down  -> (nx=0, ny=-1) -> ±180°
+        //   * Rolled 90° L -> (nx=+1, ny=0) -> -90°
+        //   When pointing nearly straight up/down (xyMag <= 0.25), skip gravity
+        //   roll correction and rely purely on gyroZ integration to avoid gimbal
+        //   snap-back.
         accelPitch = math
             .atan2(-nz, math.sqrt(nx * nx + ny * ny))
             .clamp(-_maxPitchRad, _maxPitchRad);
-        accelRoll = math.atan2(-nx, math.sqrt(ny * ny + nz * nz));
+        final xyMag = math.sqrt(nx * nx + ny * ny);
+        if (xyMag > 0.25) {
+          accelRoll = math.atan2(-nx, ny);
+        }
       } else if (norm > 0.05) {
         _accelMagnitudeG = norm > 3.0 ? (norm / _gravityEarth) : norm;
       }
@@ -100,15 +109,21 @@ class _SingleHandImuFilter {
     yawRad = (yawRad + worldYawRateRight * dt).clamp(-_maxYawRad, _maxYawRad);
     rollRad = _wrapAngle(rollRad - gyroZ * dt);
 
-    // 6-axis complementary gravity stabilization (zero pitch/roll drift).
-    if (accelPitch != null && accelRoll != null) {
+    // 6-axis complementary gravity stabilization (zero pitch/roll drift,
+    // full 360° barrel roll without snapping back to buttons-up).
+    if (accelPitch != null) {
       if (sampleCount == 1) {
         pitchRad = accelPitch;
-        rollRad = accelRoll;
       } else {
         pitchRad =
             _complementaryAlpha * pitchRad +
             (1.0 - _complementaryAlpha) * accelPitch;
+      }
+    }
+    if (accelRoll != null) {
+      if (sampleCount == 1) {
+        rollRad = accelRoll;
+      } else {
         rollRad = _lerpAngle(rollRad, accelRoll, 1.0 - _complementaryAlpha);
       }
     }

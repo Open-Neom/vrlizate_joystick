@@ -141,7 +141,7 @@ void main() {
       expect(recorded.last, (VrInputType.trigger, VrGamepadButton.y, true));
     });
 
-    test('Hold R activates 3DoF laser at 0 ms, release hides it, double-tap R latches ON/OFF, ZR fires', () {
+    test('Hold ZR activates 3D laser at 0 ms, release hides it, double-tap ZR latches ON/OFF, R fires', () {
       var now = DateTime(2026, 12, 18, 10, 0, 0);
       final arbiter = VrInputArbiter();
       addTearDown(arbiter.dispose);
@@ -175,7 +175,7 @@ void main() {
         driver: driver,
       );
 
-      // Moving right IMU without holding R updates 6-axis pose but keeps laser OFF.
+      // Moving right IMU without holding ZR updates 6-axis pose but keeps laser OFF.
       mapper.handleNativeEvent(
         const VrRawHardwareControllerEvent.gyro(
           deviceId: 20,
@@ -187,8 +187,8 @@ void main() {
           gyroY: -1.2,
           gyroZ: 0.0,
           accelX: 0.0,
-          accelY: 0.0,
-          accelZ: 9.81,
+          accelY: 9.81,
+          accelZ: 0.0,
           hasAccel: true,
           dtSeconds: 0.05,
         ),
@@ -198,23 +198,7 @@ void main() {
       expect(mapper.isPointerActive, isFalse);
       expect(spatial.pointerActive, isFalse);
 
-      // Press & hold R (keyCode 103 on Right) -> laser turns ON immediately.
-      mapper.handleNativeEvent(
-        const VrRawHardwareControllerEvent.key(
-          deviceId: 19,
-          hand: VrControllerHand.right,
-          vendorId: 0x057E,
-          productId: 0x2007,
-          keyCode: 103,
-          pressed: true,
-        ),
-        driver: driver,
-      );
-      expect(mapper.isLaserHeld, isTrue);
-      expect(mapper.isPointerActive, isTrue);
-      expect(spatial.pointerActive, isTrue);
-
-      // Pull ZR (keyCode 105 on Right) -> fires primary laser trigger (R2).
+      // Press & hold ZR (keyCode 105 on Right) -> 3D laser beam turns ON immediately.
       mapper.handleNativeEvent(
         const VrRawHardwareControllerEvent.key(
           deviceId: 19,
@@ -226,10 +210,11 @@ void main() {
         ),
         driver: driver,
       );
-      expect(triggers.last, (VrGamepadButton.r2, true));
+      expect(mapper.isLaserHeld, isTrue);
+      expect(mapper.isPointerActive, isTrue);
+      expect(spatial.pointerActive, isTrue);
 
-      // Release R after >320 ms -> laser turns OFF immediately!
-      now = now.add(const Duration(milliseconds: 500));
+      // Press R bumper (keyCode 103 on Right) -> fires primary laser click/trigger (R2).
       mapper.handleNativeEvent(
         const VrRawHardwareControllerEvent.key(
           deviceId: 19,
@@ -237,6 +222,21 @@ void main() {
           vendorId: 0x057E,
           productId: 0x2007,
           keyCode: 103,
+          pressed: true,
+        ),
+        driver: driver,
+      );
+      expect(triggers.last, (VrGamepadButton.r2, true));
+
+      // Release ZR after >320 ms -> laser turns OFF immediately!
+      now = now.add(const Duration(milliseconds: 500));
+      mapper.handleNativeEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 19,
+          hand: VrControllerHand.right,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          keyCode: 105,
           pressed: false,
         ),
         driver: driver,
@@ -246,13 +246,13 @@ void main() {
       expect(mapper.isPointerActive, isFalse);
       expect(spatial.pointerActive, isFalse);
 
-      // Quick double-tap R within 200 ms -> latches laser ON even after releasing R!
+      // Quick double-tap ZR within 200 ms -> latches laser ON even after releasing ZR!
       now = now.add(const Duration(milliseconds: 400));
       mapper.handleNativeEvent(
         const VrRawHardwareControllerEvent.key(
           deviceId: 19,
           hand: VrControllerHand.right,
-          keyCode: 103,
+          keyCode: 105,
           pressed: true,
         ),
         driver: driver,
@@ -261,7 +261,7 @@ void main() {
         const VrRawHardwareControllerEvent.key(
           deviceId: 19,
           hand: VrControllerHand.right,
-          keyCode: 103,
+          keyCode: 105,
           pressed: false,
         ),
         driver: driver,
@@ -271,7 +271,7 @@ void main() {
         const VrRawHardwareControllerEvent.key(
           deviceId: 19,
           hand: VrControllerHand.right,
-          keyCode: 103,
+          keyCode: 105,
           pressed: true,
         ),
         driver: driver,
@@ -280,7 +280,7 @@ void main() {
         const VrRawHardwareControllerEvent.key(
           deviceId: 19,
           hand: VrControllerHand.right,
-          keyCode: 103,
+          keyCode: 105,
           pressed: false,
         ),
         driver: driver,
@@ -532,6 +532,57 @@ void main() {
         );
       }
       expect(upright.snapshot().leftHand.yawRad, lessThan(-0.25));
+    });
+
+    test('Dual-IMU supports full 360° longitudinal barrel roll past ±90° to upside-down (±180°)', () {
+      final fusion = VrDualHandImuFusion();
+
+      // 1. Start face-up (buttons UP -> accel = (0, +9.81, 0) -> roll ~ 0°)
+      fusion.ingestSample(
+        hand: VrControllerHand.right,
+        gyroX: 0.0,
+        gyroY: 0.0,
+        gyroZ: 0.0,
+        accelX: 0.0,
+        accelY: 9.81,
+        accelZ: 0.0,
+        hasAccel: true,
+        dtSeconds: 0.02,
+      );
+      expect(fusion.snapshot().rightHand.rollDeg.abs(), lessThan(2.0));
+
+      // 2. Barrel-roll clockwise past +90° to +135° (buttons tilted down-right)
+      for (var i = 0; i < 40; i++) {
+        fusion.ingestSample(
+          hand: VrControllerHand.right,
+          gyroX: 0.0,
+          gyroY: 0.0,
+          gyroZ: -2.0, // CW barrel roll
+          accelX: -6.94,
+          accelY: -6.94,
+          accelZ: 0.0,
+          hasAccel: true,
+          dtSeconds: 0.02,
+        );
+      }
+      expect(fusion.snapshot().rightHand.rollDeg, greaterThan(110.0));
+
+      // 3. Complete flip to 180° upside-down (buttons facing floor -> accel = (0, -9.81, 0))
+      for (var i = 0; i < 60; i++) {
+        fusion.ingestSample(
+          hand: VrControllerHand.right,
+          gyroX: 0.0,
+          gyroY: 0.0,
+          gyroZ: 0.0,
+          accelX: 0.0,
+          accelY: -9.81,
+          accelZ: 0.0,
+          hasAccel: true,
+          dtSeconds: 0.02,
+        );
+      }
+      // Must stay upside-down (~±180°), NEVER snapped back to 0°!
+      expect(fusion.snapshot().rightHand.rollDeg.abs(), greaterThan(165.0));
     });
   });
 }

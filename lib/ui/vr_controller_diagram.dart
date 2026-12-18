@@ -524,7 +524,25 @@ class _Diagram extends CustomPainter {
     return active;
   }
 
-  void _apply3dHandTransform(
+  static double _wrapAngle(double rad) {
+    if (!rad.isFinite) return 0.0;
+    var a = rad;
+    while (a > math.pi) {
+      a -= 2 * math.pi;
+    }
+    while (a < -math.pi) {
+      a += 2 * math.pi;
+    }
+    return a;
+  }
+
+  /// Applies full 6-axis 3D perspective including continuous **360° barrel
+  /// roll** (`rotateY` around each controller's longitudinal axis).
+  ///
+  /// Returns `true` when the controller is flipped past `±90°` so the caller
+  /// renders its contoured back shell (`ZL`/`ZR` triggers) instead of the
+  /// front buttons.
+  bool _apply3dHandTransform(
     Canvas c, {
     required Offset pivot,
     required double pitchRad,
@@ -534,31 +552,92 @@ class _Diagram extends CustomPainter {
   }) {
     final safePitch = (pitchRad.isFinite ? pitchRad : 0.0).clamp(-1.1, 1.1);
     final safeYaw = (yawRad.isFinite ? yawRad : 0.0).clamp(-1.1, 1.1);
-    final safeRoll = (rollRad.isFinite ? rollRad : 0.0).clamp(-0.65, 0.65);
+    final wrappedRoll = _wrapAngle(rollRad);
+    final isBackFace = math.cos(wrappedRoll) < 0.0;
+    final faceRoll = isBackFace ? _wrapAngle(wrappedRoll - math.pi) : wrappedRoll;
     final mx = motionOffset.isFinite ? motionOffset.dx.clamp(-1.0, 1.0) : 0.0;
     final my = motionOffset.isFinite ? motionOffset.dy.clamp(-1.0, 1.0) : 0.0;
 
-    // 3D spatial glide: moving hand left/right/up/down shifts Joy-Con in exact
-    // same screen direction (negative yaw = left, positive pitch = up).
+    // 3D spatial glide: moving hand left/right/up/down shifts the controller in
+    // the exact same screen direction (negative yaw = left, positive pitch = up).
     final shiftX = (safeYaw * 12.0 + mx * 6.0).clamp(-16.0, 16.0);
     final shiftY = (-safePitch * 12.0 - my * 6.0).clamp(-16.0, 16.0);
 
+    // Prevent zero-width collapse at exactly ±90° so the 3D shell stays visible
+    // as a slim profile edge during full 360° barrel rolls.
+    final effectiveYRot = (-faceRoll - safeYaw * 0.28).clamp(-1.42, 1.42);
     final perspective = Matrix4.identity()
       ..setEntry(3, 2, 0.0024)
       ..rotateX(safePitch * 0.44)
-      ..rotateY(-safeYaw * 0.44)
-      ..rotateZ(safeRoll * 0.58);
+      ..rotateY(effectiveYRot);
 
     c.translate(pivot.dx + shiftX, pivot.dy + shiftY);
     c.transform(perspective.storage);
     c.translate(-pivot.dx, -pivot.dy);
+    return isBackFace;
+  }
+
+  void _drawBarrelEdgeProfile(
+    Canvas c, {
+    required Offset pivot,
+    required double pitchRad,
+    required double yawRad,
+    required double rollRad,
+    required Offset motionOffset,
+    required bool isLeft,
+    required bool connected,
+  }) {
+    final edgeStrength = (1.0 - math.cos(_wrapAngle(rollRad)).abs() / 0.32)
+        .clamp(0.0, 1.0);
+    if (edgeStrength <= 0.01) return;
+    final safePitch = (pitchRad.isFinite ? pitchRad : 0.0).clamp(-1.1, 1.1);
+    final safeYaw = (yawRad.isFinite ? yawRad : 0.0).clamp(-1.1, 1.1);
+    final mx = motionOffset.isFinite ? motionOffset.dx.clamp(-1.0, 1.0) : 0.0;
+    final my = motionOffset.isFinite ? motionOffset.dy.clamp(-1.0, 1.0) : 0.0;
+    final shiftX = (safeYaw * 12.0 + mx * 6.0).clamp(-16.0, 16.0);
+    final shiftY = (-safePitch * 12.0 - my * 6.0).clamp(-16.0, 16.0);
+    final center = Offset(pivot.dx + shiftX, pivot.dy + shiftY);
+
+    c.save();
+    final edgeRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: center, width: 15.0 * edgeStrength + 5.0, height: 184),
+      const Radius.circular(7),
+    );
+    c.drawRRect(
+      edgeRect,
+      Paint()
+        ..color = const Color(0xff101c2d).withValues(alpha: 0.92 * edgeStrength),
+    );
+    c.drawRRect(
+      edgeRect,
+      _line(
+        (connected ? _mint : _rim).withValues(alpha: 0.7 * edgeStrength),
+        1.2,
+      ),
+    );
+    // Show the side rail LED strip when rolling across the rail edge
+    final showsRail = (isLeft && math.sin(_wrapAngle(rollRad)) < 0) ||
+        (!isLeft && math.sin(_wrapAngle(rollRad)) > 0);
+    if (showsRail && connected) {
+      for (var i = 0; i < 4; i++) {
+        c.drawCircle(
+          Offset(center.dx, center.dy - 24 + i * 10.0),
+          2.1,
+          Paint()
+            ..color = (i < 2 ? const Color(0xff38bdf8) : const Color(0xff2b3c50))
+                .withValues(alpha: edgeStrength),
+        );
+      }
+    }
+    c.restore();
   }
 
   void _splitJoyCons(Canvas c) {
     // 1. Center spatial VR bridge + Live 3D Laser & Dual-IMU Target Radar
     _drawSplitBridge(c);
 
-    // 2. Left Joy-Con (L) — contoured Switch/KS31 left grip + 3D 6-axis pose
+    // 2. Left KS31-04 (L) — contoured grip + full 360° barrel roll (Front/Back)
+    final leftFlipped = math.cos(_wrapAngle(leftRollRad)) < 0.0;
     c.save();
     if (!leftConnected) {
       c.saveLayer(
@@ -566,7 +645,17 @@ class _Diagram extends CustomPainter {
         Paint()..color = const Color(0x6bffffff),
       );
     }
-    _apply3dHandTransform(
+    _drawBarrelEdgeProfile(
+      c,
+      pivot: const Offset(76, 134),
+      pitchRad: leftPitchRad,
+      yawRad: leftYawRad,
+      rollRad: leftRollRad,
+      motionOffset: leftMotionOffset,
+      isLeft: true,
+      connected: leftConnected,
+    );
+    final drawLeftBack = _apply3dHandTransform(
       c,
       pivot: const Offset(76, 134),
       pitchRad: leftPitchRad,
@@ -574,11 +663,16 @@ class _Diagram extends CustomPainter {
       rollRad: leftRollRad,
       motionOffset: leftMotionOffset,
     );
-    _drawLeftJoyCon(c);
+    if (drawLeftBack) {
+      _drawLeftJoyConBack(c);
+    } else {
+      _drawLeftJoyCon(c);
+    }
     if (!leftConnected) c.restore();
     c.restore();
 
-    // 3. Right Joy-Con (R) — contoured Switch/KS31 right grip + 3D 6-axis pose
+    // 3. Right KS31-04 (R) — contoured grip + full 360° barrel roll (Front/Back)
+    final rightFlipped = math.cos(_wrapAngle(rightRollRad)) < 0.0;
     c.save();
     if (!rightConnected) {
       c.saveLayer(
@@ -586,7 +680,17 @@ class _Diagram extends CustomPainter {
         Paint()..color = const Color(0x6bffffff),
       );
     }
-    _apply3dHandTransform(
+    _drawBarrelEdgeProfile(
+      c,
+      pivot: const Offset(254, 134),
+      pitchRad: rightPitchRad,
+      yawRad: rightYawRad,
+      rollRad: rightRollRad,
+      motionOffset: rightMotionOffset,
+      isLeft: false,
+      connected: rightConnected,
+    );
+    final drawRightBack = _apply3dHandTransform(
       c,
       pivot: const Offset(254, 134),
       pitchRad: rightPitchRad,
@@ -594,18 +698,24 @@ class _Diagram extends CustomPainter {
       rollRad: rightRollRad,
       motionOffset: rightMotionOffset,
     );
-    _drawRightJoyCon(c);
+    if (drawRightBack) {
+      _drawRightJoyConBack(c);
+    } else {
+      _drawRightJoyCon(c);
+    }
     if (!rightConnected) c.restore();
     c.restore();
 
-    // 4. Live VR Laser Beam connecting Right Joy-Con tip -> Center Target Radar
+    // 4. Live VR Laser Beam connecting Right KS31-04 tip -> Center Target Radar
     _drawLiveLaserBeamOverlay(c);
 
-    // 5. Bottom status badges under each independent controller (with 6-axis dot)
+    // 5. Bottom status badges under each independent controller (with 6-axis dot & DORSO flip tag)
     _drawJoyConStatusBadge(
       c,
       const Offset(78, 250),
-      leftImuActive ? 'KS31-04 (L) · 6E' : 'KS31-04 (L)',
+      leftFlipped
+          ? (english ? 'KS31-04 (L) · BACK' : 'KS31-04 (L) · DORSO')
+          : (leftImuActive ? 'KS31-04 (L) · 6E' : 'KS31-04 (L)'),
       leftConnected,
       imuActive: leftImuActive,
       hasAccel: leftHasAccel,
@@ -614,7 +724,9 @@ class _Diagram extends CustomPainter {
     _drawJoyConStatusBadge(
       c,
       const Offset(252, 250),
-      rightImuActive ? 'KS31-04 (R) · 6E' : 'KS31-04 (R)',
+      rightFlipped
+          ? (english ? 'KS31-04 (R) · BACK' : 'KS31-04 (R) · DORSO')
+          : (rightImuActive ? 'KS31-04 (R) · 6E' : 'KS31-04 (R)'),
       rightConnected,
       imuActive: rightImuActive,
       hasAccel: rightHasAccel,
@@ -930,19 +1042,19 @@ class _Diagram extends CustomPainter {
       );
     }
 
-    // 1. Top outer ZR trigger & inner R bumper (Láser VR!)
+    // 1. Top outer ZR trigger (Láser 3D!) & inner R bumper (Clic / Disparo)
     _joyConShoulder(
       c,
       const Rect.fromLTWH(248, 16, 40, 16),
       'ZR',
-      pressed.contains('ZR') || pressed.contains('R2'),
+      pressed.contains('ZR') || pressed.contains('R2') || laserActive,
       roundLeft: false,
     );
     _joyConShoulder(
       c,
       const Rect.fromLTWH(214, 34, 58, 13),
       'R',
-      pressed.contains('R') || laserActive,
+      pressed.contains('R'),
       roundLeft: false,
     );
 
@@ -1026,6 +1138,175 @@ class _Diagram extends CustomPainter {
       isHome: true,
     );
     _miniRoundButton(c, const Offset(267, 198), 'T', false);
+  }
+
+  /// Ergonomic matte rear shell of Left KS31-04 shown when barrel-rolled past ±90°.
+  /// Mirrored horizontally around pivot `x = 76` so the straight rail now sits on
+  /// the left and the sculpted palm grip + curved `ZL` rear trigger sit on the right.
+  void _drawLeftJoyConBack(Canvas c) {
+    // Straight rail on left (mirrored from front x=121..129 around x=76 -> x=23..31)
+    final railRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(23, 52, 8, 164),
+      const Radius.circular(3),
+    );
+    c.drawRRect(railRect, Paint()..color = const Color(0xff0b1320));
+    c.drawRRect(railRect, _line(const Color(0xff3a506b), 0.9));
+
+    // Rear contoured matte shell (mirrored across x = 76)
+    final outline = Path()
+      ..moveTo(30, 46)
+      ..lineTo(83, 46)
+      ..cubicTo(107, 46, 117, 65, 119, 94)
+      ..cubicTo(122, 136, 123, 178, 115, 212)
+      ..cubicTo(110, 231, 95, 236, 79, 229)
+      ..cubicTo(64, 222, 50, 217, 30, 217)
+      ..close();
+    _drawRearShellBase(c, outline, isLeft: true);
+
+    // Prominent ergonomic ZL rear trigger paddle + top L bumper lip
+    final zlDown = pressed.contains('ZL') || pressed.contains('L2');
+    _joyConShoulder(
+      c,
+      const Rect.fromLTWH(64, 48, 46, 26),
+      'ZL',
+      zlDown,
+      roundLeft: false,
+    );
+    _joyConShoulder(
+      c,
+      const Rect.fromLTWH(38, 32, 56, 13),
+      'L',
+      pressed.contains('L'),
+      roundLeft: false,
+    );
+
+    // Sculpted palm swell & rear macro/release detail
+    final gripContour = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(52, 108, 56, 94),
+      const Radius.circular(24),
+    );
+    c.drawRRect(gripContour, Paint()..color = const Color(0x55122236));
+    c.drawRRect(gripContour, _line(const Color(0x66496482), 1.0));
+    c.drawCircle(const Offset(43, 66), 4.5, Paint()..color = const Color(0xff142030));
+    c.drawCircle(const Offset(43, 66), 4.5, _line(const Color(0xff46607d), 0.9));
+    _text(
+      c,
+      const Offset(80, 152),
+      english ? 'BACK\nL' : 'DORSO\nIZQ',
+      9.2,
+      const Color(0xff9bb5d0),
+      spacing: 0.7,
+    );
+  }
+
+  /// Ergonomic matte rear shell of Right KS31-04 shown when barrel-rolled past ±90°.
+  /// Mirrored horizontally around pivot `x = 254` so the straight rail sits on the
+  /// right and the sculpted palm grip + curved `ZR` laser trigger sit on the left.
+  void _drawRightJoyConBack(Canvas c) {
+    if (laserActive && rightConnected) {
+      final beamGlow = Paint()
+        ..shader = ui.Gradient.linear(
+          const Offset(254, 24),
+          const Offset(254, 0),
+          const [Color(0xee38f6ff), Color(0x0038f6ff)],
+        )
+        ..strokeWidth = 6.0
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+      final beamCore = Paint()
+        ..shader = ui.Gradient.linear(
+          const Offset(254, 24),
+          const Offset(254, 0),
+          const [Color(0xffffffff), Color(0x0051f0cc)],
+        )
+        ..strokeWidth = 2.0
+        ..strokeCap = StrokeCap.round;
+      c.drawLine(const Offset(254, 24), const Offset(254, 2), beamGlow);
+      c.drawLine(const Offset(254, 24), const Offset(254, 2), beamCore);
+    }
+
+    // Straight rail on right (mirrored from front x=201..209 around x=254 -> x=299..307)
+    final railRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(299, 52, 8, 164),
+      const Radius.circular(3),
+    );
+    c.drawRRect(railRect, Paint()..color = const Color(0xff0b1320));
+    c.drawRRect(railRect, _line(const Color(0xff3a506b), 0.9));
+
+    // Rear contoured matte shell (mirrored across x = 254)
+    final outline = Path()
+      ..moveTo(300, 46)
+      ..lineTo(247, 46)
+      ..cubicTo(223, 46, 213, 65, 211, 94)
+      ..cubicTo(208, 136, 207, 178, 215, 212)
+      ..cubicTo(220, 231, 235, 236, 251, 229)
+      ..cubicTo(266, 222, 280, 217, 300, 217)
+      ..close();
+    _drawRearShellBase(c, outline, isLeft: false);
+
+    // Prominent ergonomic ZR rear laser trigger paddle + top R bumper lip
+    final zrDown =
+        pressed.contains('ZR') || pressed.contains('R2') || laserActive;
+    _joyConShoulder(
+      c,
+      const Rect.fromLTWH(220, 48, 46, 26),
+      'ZR',
+      zrDown,
+      roundLeft: true,
+    );
+    _joyConShoulder(
+      c,
+      const Rect.fromLTWH(236, 32, 56, 13),
+      'R',
+      pressed.contains('R'),
+      roundLeft: true,
+    );
+
+    // Sculpted palm swell & rear macro/release detail
+    final gripContour = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(222, 108, 56, 94),
+      const Radius.circular(24),
+    );
+    c.drawRRect(gripContour, Paint()..color = const Color(0x55122236));
+    c.drawRRect(gripContour, _line(const Color(0x66496482), 1.0));
+    c.drawCircle(const Offset(287, 66), 4.5, Paint()..color = const Color(0xff142030));
+    c.drawCircle(const Offset(287, 66), 4.5, _line(const Color(0xff46607d), 0.9));
+    _text(
+      c,
+      const Offset(250, 152),
+      english ? 'BACK\nR' : 'DORSO\nDER',
+      9.2,
+      laserActive ? const Color(0xff7efcff) : const Color(0xff9bb5d0),
+      spacing: 0.7,
+    );
+  }
+
+  void _drawRearShellBase(Canvas c, Path outline, {required bool isLeft}) {
+    final bounds = outline.getBounds();
+    c.drawPath(
+      outline.shift(const Offset(0, 6)),
+      Paint()..color = const Color(0x55000000),
+    );
+    c.drawPath(
+      outline,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          bounds.topCenter,
+          bounds.bottomCenter,
+          const [Color(0xff1e2d3f), Color(0xff0f1824)],
+        ),
+    );
+    c.drawPath(outline, _line(const Color(0xff4c6582), 1.3));
+    // Subtle textured micro-grip ridges across rear palm
+    final ridgeX = isLeft ? 78.0 : 252.0;
+    for (var i = 0; i < 4; i++) {
+      final y = 176.0 + i * 7.5;
+      c.drawLine(
+        Offset(ridgeX - 13, y),
+        Offset(ridgeX + 13, y),
+        _line(const Color(0x446883a3), 1.0),
+      );
+    }
   }
 
   void _joyConShoulder(
