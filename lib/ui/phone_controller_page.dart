@@ -46,6 +46,7 @@ import '../utils/enums/remote_controller_mode.dart';
 import '../utils/enums/vr_motion_capability.dart';
 import '../utils/enums/vr_right_stick_look_mode.dart';
 import 'nes_controller_layout.dart';
+import 'phone_controller_sint_controller.dart';
 import 'virtual_thumbstick.dart';
 import 'vr_breakthrough_curtain_bar.dart';
 import 'vr_driving_wheel_painter.dart';
@@ -211,6 +212,41 @@ class _BodyLandmarkDiagnosticPainter extends CustomPainter {
 
 class _PhoneControllerPageState extends State<PhoneControllerPage>
     with WidgetsBindingObserver {
+  late final String _controllerTag =
+      'phone_controller_${identityHashCode(this)}';
+  late final PhoneControllerSintController _ui = Sint.put(
+    PhoneControllerSintController(),
+    tag: _controllerTag,
+  );
+  bool _disposing = false;
+
+  void _commitUi(
+    VoidCallback mutate, {
+    bool shell = false,
+    bool connection = false,
+    bool controls = false,
+    bool driving = false,
+    bool laser = false,
+    bool wordsphere = false,
+    bool passthrough = false,
+    bool settings = false,
+    bool telemetry = false,
+  }) {
+    if (_disposing) return;
+    _ui.commit(
+      mutate,
+      shell: shell,
+      connection: connection,
+      controls: controls,
+      driving: driving,
+      laser: laser,
+      wordsphere: wordsphere,
+      passthrough: passthrough,
+      settings: settings,
+      telemetry: telemetry,
+    );
+  }
+
   final TextEditingController _ipController = TextEditingController(
     text: VrJoystickConstants.defaultIpPrefix,
   );
@@ -625,14 +661,14 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                       dualTouchActive: _hasDualHandTouchActive,
                       timestampUs: nowUs,
                     )) {
-                  setState(() {
+                  _commitUi(() {
                     _releaseInputs();
                     _surfaceEpoch++;
                     _activeMode = RemoteControllerMode.laser;
                     _laserSteadyDwell.reset();
                     _status =
                         VrJoystickTranslationConstants.statusLaserOneHandReady;
-                  });
+                  }, shell: true, connection: true, laser: true);
                   _hapticMedium();
                   _sendState(force: true);
                   return;
@@ -647,12 +683,12 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                       gz: event.z,
                       timestampUs: nowUs,
                     )) {
-                  setState(() {
+                  _commitUi(() {
                     _releaseInputs();
                     _surfaceEpoch++;
                     _activeMode = RemoteControllerMode.joystick;
                     _laserSteadyDwell.reset();
-                  });
+                  }, shell: true, connection: true, laser: true);
                   _hapticMedium();
                   _sendState(force: true);
                   return;
@@ -682,7 +718,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
   }
 
   void _setControllerVisible(bool visible) {
-    setState(() => _controllerVisible = visible);
+    _commitUi(() => _controllerVisible = visible, laser: true, settings: true);
     _sendState();
   }
 
@@ -708,7 +744,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         VrJoystickConstants.prefKeyRightStickLookMode,
       );
       if (mounted) {
-        setState(() {
+        _commitUi(() {
           if (savedHaptics != null) _hapticsEnabled = savedHaptics;
           if (savedMotionLook != null) _motionLookEnabled = savedMotionLook;
           if (savedDynamicOrigin != null) {
@@ -733,7 +769,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           if (!_motionLookEnabled) {
             _motionLook.setActive(false, _nowUs);
           }
-        });
+        }, settings: true, controls: true);
       }
     } catch (_) {}
   }
@@ -774,9 +810,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
 
   void _pulseStickClick() {
     _stickClickPulseTimer?.cancel();
-    setState(() {
+    _commitUi(() {
       _stickClickActive = true;
-    });
+    }, controls: true);
     _hapticMedium();
     _sendState(force: true);
     _stickClickPulseTimer = Timer(
@@ -785,9 +821,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       ),
       () {
         if (!mounted) return;
-        setState(() {
+        _commitUi(() {
           _stickClickActive = false;
-        });
+        }, controls: true);
         _sendState(force: true);
       },
     );
@@ -804,9 +840,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           _discoveredHost == null &&
           savedIp != null &&
           savedIp.isNotEmpty) {
-        setState(() {
+        _commitUi(() {
           _ipController.text = savedIp;
-        });
+        }, connection: true);
       }
     } catch (_) {}
   }
@@ -864,13 +900,13 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                   _reconnectAttempt = 0;
                   _scheduleReconnect(immediately: true);
                 } else if (!_targetEdited && _discoveredHost == null) {
-                  setState(() {
+                  _commitUi(() {
                     _discoveredHost = hostIp;
                     _targetPort = port;
                     _ipController.text = hostIp;
                     _status =
                         '${VrJoystickTranslationConstants.statusVisorDetectedPrefix}$hostIp${VrJoystickConstants.colonSeparator}$port${VrJoystickTranslationConstants.statusVisorDetectedSuffix}';
-                  });
+                  }, connection: true);
                 }
               }
             } catch (_) {}
@@ -1039,7 +1075,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       final ramMb = map['totalRamMb'];
       final lowRam =
           map['isLowRamDevice'] == true || (ramMb is int && ramMb <= 4200);
-      setState(() {
+      _commitUi(() {
         if (hasGyro is bool) _deviceHasHardwareGyroscope = hasGyro;
         if (hasCam3 is bool) _deviceHasConcurrentCameras = hasCam3;
         _deviceIsLowRam = lowRam;
@@ -1050,7 +1086,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           _motionLookEnabled = false;
           _motionLook.setActive(false, _nowUs);
         }
-      });
+      }, settings: true, connection: true);
       if (_deviceHasHardwareGyroscope == false) {
         await _gyroSub?.cancel();
         _gyroSub = null;
@@ -1111,7 +1147,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       final pointerReady = _laserInteractionReady;
       if (pointerReady != _lastPaintedPointerPoseReady) {
         _lastPaintedPointerPoseReady = pointerReady;
-        setState(() {
+        _commitUi(() {
           if (!pointerReady) {
             _laserSteadyDwell.reset();
             if (_laserClickPulseTimer != null) {
@@ -1121,7 +1157,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
               _btnAActive = false;
             }
           }
-        });
+        }, laser: true, controls: true);
       }
       if (_activeMode == RemoteControllerMode.joystick) {
         _updateJoystick(elapsed: dtSeconds, nowUs: now);
@@ -1147,7 +1183,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                 0.005) {
           _lastDrivingPaintUs = now;
           _lastPaintedLaserDwellProgress = _laserSteadyDwell.progress;
-          setState(() {});
+          _commitUi(() {}, laser: true);
         }
       }
       if (_activeMode == RemoteControllerMode.driving) {
@@ -1166,7 +1202,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                 driving.paused != painted.paused)) {
           _lastDrivingPaintUs = now;
           _lastPaintedDrivingState = driving;
-          setState(() {});
+          _commitUi(() {}, driving: true);
         }
       }
       _lastDrivingTickUs = now;
@@ -1254,18 +1290,18 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     if (_rightLaser == laser || _activeMode != RemoteControllerMode.joystick) {
       return;
     }
-    setState(() {
+    _commitUi(() {
       _releaseInputs();
       _surfaceEpoch++;
       _rightLaser = laser;
-    });
+    }, shell: true, controls: true);
     _hapticClick();
     _sendState(force: true);
   }
 
   void _setMotionCapability(VrMotionCapability capability) {
     if (!mounted || _motionCapability == capability) return;
-    setState(() {
+    _commitUi(() {
       final wasDrivingWithMotion =
           _activeMode == RemoteControllerMode.driving &&
           _steering.motionAvailable;
@@ -1280,11 +1316,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           _releaseInputs(send: true);
         }
       }
-    });
+    }, settings: true, driving: true, controls: true);
   }
 
   void _selectMode(RemoteControllerMode mode) {
-    setState(() {
+    _commitUi(() {
       _releaseInputs();
       _surfaceEpoch++;
       _activeMode = mode;
@@ -1297,25 +1333,25 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       _steering.setPaused(false);
       _steering.calibrate(_wheelOrientation);
       _lastDrivingTickUs = _nowUs;
-    });
+    }, shell: true, connection: true, driving: true, laser: true, wordsphere: true);
     _syncImuSubscriptions();
     _hapticClick();
     _sendState(force: true);
   }
 
   void _centerSteering() {
-    setState(() => _steering.calibrate(_wheelOrientation));
+    _commitUi(() => _steering.calibrate(_wheelOrientation), driving: true);
     _hapticClick();
     _sendState();
   }
 
   void _toggleDrivingPause() {
     final paused = !_steering.state.paused;
-    setState(() {
+    _commitUi(() {
       _releaseInputs();
       _surfaceEpoch++;
       _steering.setPaused(paused);
-    });
+    }, shell: true, driving: true, controls: true);
     if (paused) {
       _sendState();
     } else {
@@ -1325,34 +1361,34 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
 
   void _pulseDrivingAction({bool reset = false}) {
     _drivingActionTimer?.cancel();
-    setState(() {
+    _commitUi(() {
       _btnAActive = !reset;
       _btnXActive = reset;
-    });
+    }, controls: true);
     _sendState();
     _drivingActionTimer = Timer(const Duration(milliseconds: 150), () {
       if (!mounted) return;
-      setState(() {
+      _commitUi(() {
         _btnAActive = false;
         _btnXActive = false;
-      });
+      }, controls: true);
       _sendState();
     });
   }
 
   void _selectDrivingMenu() {
-    setState(() {
+    _commitUi(() {
       _releaseInputs();
       // Drop old pedal gestures, including a pending tap-down, before making
       // the controller ready. Choosing a menu must never restore held throttle.
       _surfaceEpoch++;
       _steering.setPaused(false);
-    });
+    }, shell: true, driving: true, controls: true);
     _pulseDrivingAction();
   }
 
   void _updateLaserSlide(double nx, double ny) {
-    setState(() {
+    _commitUi(() {
       _laserSlideNormX = nx.clamp(-1.0, 1.0);
       _laserSlideNormY = ny.clamp(-1.0, 1.0);
       _laserStickX = _laserSlideNormX;
@@ -1372,7 +1408,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       final qPitch = vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), _laserPitch);
       _orientation = (qYaw * qPitch).normalized();
       _angularVelocity.setZero();
-    });
+    }, laser: true, telemetry: true);
     _sendState();
   }
 
@@ -1380,10 +1416,10 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     if (!_laserInteractionReady) return;
     _laserClickPulseTimer?.cancel();
     _laserSteadyDwell.reset();
-    setState(() {
+    _commitUi(() {
       _triggerActive = true;
       _btnAActive = true;
-    });
+    }, laser: true, controls: true);
     _hapticMedium();
     _sendState(force: true);
     _laserClickPulseTimer = Timer(
@@ -1392,10 +1428,10 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       ),
       () {
         if (!mounted) return;
-        setState(() {
+        _commitUi(() {
           _triggerActive = false;
           _btnAActive = false;
-        });
+        }, laser: true, controls: true);
         _sendState(force: true);
       },
     );
@@ -1411,24 +1447,24 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
 
   void _openWordsphereSearchSheet() {
     _laserSteadyDwell.reset();
-    setState(() {
+    _commitUi(() {
       _wordsphereSearchSheetVisible = true;
-    });
+    }, wordsphere: true, laser: true);
     _hapticMedium();
     _sendState(force: true);
   }
 
   void _closeWordsphereSearchSheet() {
-    setState(() {
+    _commitUi(() {
       _wordsphereSearchSheetVisible = false;
-    });
+    }, wordsphere: true, laser: true);
     _hapticLight();
     _sendState(force: true);
   }
 
   void _onWordsphereQueryChanged(String query) {
     final trimmed = query.trim();
-    setState(() {
+    _commitUi(() {
       _activeSearchQuery = trimmed.isEmpty
           ? null
           : trimmed.substring(
@@ -1438,7 +1474,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                 VrJoystickConstants.maxSearchQueryLength,
               ),
             );
-    });
+    }, wordsphere: true, laser: true);
     _sendState(force: true);
   }
 
@@ -1453,11 +1489,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       math.min(trimmed.length, VrJoystickConstants.maxSearchQueryLength),
     );
     _searchSubmitPulseTimer?.cancel();
-    setState(() {
+    _commitUi(() {
       _activeSearchQuery = normalized;
       _searchSubmittedPulse = true;
       _wordsphereSearchSheetVisible = false;
-    });
+    }, wordsphere: true, laser: true);
     _hapticDoublePulse();
     _sendState(force: true);
     _searchSubmitPulseTimer = Timer(
@@ -1466,9 +1502,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       ),
       () {
         if (!mounted) return;
-        setState(() {
+        _commitUi(() {
           _searchSubmittedPulse = false;
-        });
+        }, wordsphere: true, laser: true);
         _sendState(force: true);
       },
     );
@@ -1619,7 +1655,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     if (automatic && !_canReconnect) return;
     if (!_hasConnectionTarget) {
       _stopAutomaticReconnect();
-      setState(() => _status = _bluetoothPairingNotice);
+      _commitUi(() => _status = _bluetoothPairingNotice, connection: true);
       return;
     }
     _reconnectTimer?.cancel();
@@ -1641,14 +1677,13 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       }
     } on FormatException catch (error) {
       _stopAutomaticReconnect();
-      setState(() => _status = error.message);
+      _commitUi(() => _status = error.message, connection: true);
       return;
     } on UnsupportedError catch (error) {
       _stopAutomaticReconnect();
-      setState(
+      _commitUi(
         () => _status =
-            error.message ?? VrJoystickTranslationConstants.transportPending,
-      );
+            error.message ?? VrJoystickTranslationConstants.transportPending, connection: true);
       return;
     }
     if (!automatic) _reconnectAttempt = 0;
@@ -1661,13 +1696,13 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     _linkSubscription?.cancel();
     _linkSubscription = null;
     if (previous != null) unawaited(_closeLink(previous));
-    setState(() {
+    _commitUi(() {
       _isConnecting = true;
       _isConnected = false;
       _status = target == null
           ? '${VrJoystickTranslationConstants.statusConnectingPrefix}$_externalConnectionLabel${VrJoystickTranslationConstants.statusEllipsis}'
           : '${VrJoystickTranslationConstants.statusConnectingToVisorPrefix}${target.host}${VrJoystickConstants.colonSeparator}${target.port}${VrJoystickTranslationConstants.statusEllipsis}';
-    });
+    }, connection: true);
 
     try {
       final socket = await _openLink(target?.webSocketUri, generation);
@@ -1703,15 +1738,21 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       if (_activeMode == RemoteControllerMode.driving) {
         _steering.setPaused(true);
       }
-      setState(() {
-        _isConnected = true;
-        _isConnecting = false;
-        _status = target == null
-            ? '${VrJoystickTranslationConstants.statusLinkedExternalPrefix}$_externalConnectionLabel'
-            : widget.isChildRole
-            ? '${VrJoystickTranslationConstants.statusLinkedParentVisorPrefix}${target.host}${VrJoystickConstants.colonSeparator}${target.port}${VrJoystickConstants.closeParen}'
-            : VrJoystickTranslationConstants.statusConnectedToVisor;
-      });
+      _commitUi(
+        () {
+          _isConnected = true;
+          _isConnecting = false;
+          _status = target == null
+              ? '${VrJoystickTranslationConstants.statusLinkedExternalPrefix}$_externalConnectionLabel'
+              : widget.isChildRole
+              ? '${VrJoystickTranslationConstants.statusLinkedParentVisorPrefix}${target.host}${VrJoystickConstants.colonSeparator}${target.port}${VrJoystickConstants.closeParen}'
+              : VrJoystickTranslationConstants.statusConnectedToVisor;
+        },
+        shell: true,
+        connection: true,
+        driving: true,
+        controls: true,
+      );
       _notifyPassthroughSettings();
       if (target != null) unawaited(_rememberHost(target.host));
       _hapticDoublePulse();
@@ -1742,7 +1783,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         if (failedLink != null) unawaited(_closeLink(failedLink));
         final expired = _isSessionExpired(e);
         if (!_canRetryConnection(e)) _stopAutomaticReconnect();
-        setState(() {
+        _commitUi(() {
           _isConnected = false;
           _isConnecting = false;
           // Exceptions can contain the authenticated URL; don't echo secrets.
@@ -1753,7 +1794,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
               : _usesExternalLink
               ? '${VrJoystickTranslationConstants.statusExternalConnectFailedPrefix}$_externalConnectionLabel${VrJoystickTranslationConstants.statusExternalConnectFailedSuffix}'
               : VrJoystickTranslationConstants.statusWifiConnectFailed;
-        });
+        }, connection: true);
         if (expired) {
           _notifySessionCallback(() => widget.onSessionExpired?.call(target));
         }
@@ -1796,15 +1837,15 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     _observableLink = null;
     _linkQuality = null;
     _restartStreamTimer(16);
-    if (notify && mounted) setState(() {});
+    if (notify && mounted) _commitUi(() {}, connection: true);
   }
 
   void _onLinkQualityChanged() {
     final current = _observableLink?.linkQualityListenable.value;
     if (!mounted || current == _linkQuality) return;
-    setState(() {
+    _commitUi(() {
       _linkQuality = current;
-    });
+    }, connection: true);
     _applyLinkQuality(current);
   }
 
@@ -1867,7 +1908,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           !(_desktopBridge?.castOffloadedToDesktop ?? false)) {
         _castPreview.value = uri;
       }
-      if (mounted) setState(() {});
+      if (mounted) _commitUi(() {}, connection: true);
     }
     return true;
   }
@@ -1901,7 +1942,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     }
     _effectivePassthroughRevision = revision;
     final effective = enabled ? mix.toDouble() : 0.0;
-    setState(() {
+    _commitUi(() {
       _hasEffectivePassthroughState = true;
       _reportedPassthroughMix = effective;
       if (_pendingPassthroughMix case final pending?) {
@@ -1913,7 +1954,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       _lastSentPassthroughMix = _passthroughGesture.passthroughMix;
       _lastPassthroughHapticBucket = (_passthroughGesture.passthroughMix * 4)
           .round();
-    });
+    }, passthrough: true, connection: true);
     _notifyPassthroughSettings();
     // Do not echo this observation as an input, command, ACK or haptic. Only
     // an explicit local slider/tap/gesture may request a camera change.
@@ -1926,11 +1967,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     final input = TextEditingController();
     String? validation;
     Uri? selected;
-    setState(() {
+    _commitUi(() {
       _castDialogOpen = true;
       _releaseInputs(send: true);
       _surfaceEpoch++;
-    });
+    }, shell: true, settings: true, controls: true);
     try {
       selected = await showDialog<Uri>(
         context: context,
@@ -2007,7 +2048,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     } finally {
       // Dialog transitions can still use its controller for one frame.
       WidgetsBinding.instance.addPostFrameCallback((_) => input.dispose());
-      if (mounted) setState(() => _castDialogOpen = false);
+      if (mounted) _commitUi(() => _castDialogOpen = false, settings: true, laser: true);
     }
     if (!mounted ||
         !_isForeground ||
@@ -2021,11 +2062,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
 
   Future<void> _projectCast(Uri uri) async {
     if (_castDialogOpen || !mounted) return;
-    setState(() {
+    _commitUi(() {
       _castDialogOpen = true;
       _releaseInputs(send: true);
       _surfaceEpoch++;
-    });
+    }, shell: true, settings: true, controls: true);
     try {
       await showDialog<void>(
         context: context,
@@ -2073,7 +2114,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         ),
       );
     } finally {
-      if (mounted) setState(() => _castDialogOpen = false);
+      if (mounted) _commitUi(() => _castDialogOpen = false, settings: true, laser: true);
     }
   }
 
@@ -2098,9 +2139,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         activeBridge != null && activeBridge.visionOffloadedToDesktop,
       ),
     );
-    setState(() {
+    _commitUi(() {
       _desktopBridge = activeBridge;
-    });
+    }, connection: true);
     _applyLinkQuality(_linkQuality);
     if (activeBridge?.hapticAlert == 'desk_proximity_warning') {
       _hapticDoublePulse();
@@ -2137,14 +2178,14 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         request.mode == _activeMode &&
         request.horizontalLook == _horizontalLookEnabled) {
       // An acknowledged host mode gets captions without dropping held inputs.
-      setState(() => _hostActions = request.actions);
+      _commitUi(() => _hostActions = request.actions, controls: true);
       _sendState(force: true);
       return;
     }
     final preservePause = request.mode == _activeMode && _steering.state.paused;
     // Mode requests are scoped to this authenticated socket. Send no packet
     // between accepting its revision and installing a completely neutral mode.
-    setState(() {
+    _commitUi(() {
       _hostActions = request.actions;
       _releaseInputs();
       _surfaceEpoch++;
@@ -2163,7 +2204,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           : request.mode == RemoteControllerMode.nes
           ? VrJoystickTranslationConstants.statusNesReady
           : VrJoystickTranslationConstants.statusJoystickReady;
-    });
+    }, shell: true, connection: true, controls: true, driving: true, settings: true);
     _syncImuSubscriptions();
     // Even while backgrounded the host must receive a neutral mode ACK.
     _sendState(force: true);
@@ -2281,7 +2322,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       _steering.setPaused(true);
     }
     _releaseInputs();
-    setState(() {
+    _commitUi(() {
       _surfaceEpoch++;
       _isConnected = false;
       _hasEffectivePassthroughState = false;
@@ -2292,7 +2333,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           : !_reconnectEnabled
           ? VrJoystickTranslationConstants.statusDisconnectedManual
           : VrJoystickTranslationConstants.statusDisconnectedReconnecting;
-    });
+    }, shell: true, connection: true, passthrough: true, controls: true);
     _notifyPassthroughSettings();
     if (expired) {
       _notifySessionCallback(() => widget.onSessionExpired?.call(target));
@@ -2384,7 +2425,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       _reconnectTimer?.cancel();
       _reconnectTimer = null;
       _cancelPendingConnection();
-      setState(() {
+      _commitUi(() {
         if (_activeMode == RemoteControllerMode.driving) {
           _steering.setPaused(true);
         }
@@ -2392,7 +2433,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         // Discard held thumbstick/pad gestures across suspension as well.
         _surfaceEpoch++;
         _isConnecting = false;
-      });
+      }, shell: true, connection: true, driving: true, controls: true);
     } else {
       _lastGyroTime = null;
       if (_castAutoEnabled &&
@@ -2433,9 +2474,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
   void _setBreakthroughMix(double mix) {
     if (!mix.isFinite || !_canControlPassthrough) return;
     final clamped = mix.clamp(0.0, 1.0);
-    setState(() {
+    _commitUi(() {
       _passthroughGesture.setPassthroughMix(clamped);
-    });
+    }, passthrough: true, connection: true);
     final bucket = (clamped * 4).round();
     if (bucket != _lastPassthroughHapticBucket) {
       _lastPassthroughHapticBucket = bucket;
@@ -2454,9 +2495,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     if (!_canControlPassthrough) return;
     final current = _passthroughGesture.passthroughMix;
     final next = current < 0.25 ? 0.65 : (current < 0.85 ? 1.0 : 0.0);
-    setState(() {
+    _commitUi(() {
       _passthroughGesture.setPassthroughMix(next);
-    });
+    }, passthrough: true, connection: true);
     _hapticMedium();
     _sendPassthroughControlMessage(force: true, userCommand: true);
     _sendState(force: true);
@@ -2465,9 +2506,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
   void _toggleSpatialHud([bool? value]) {
     if (!_canControlPassthrough) return;
     final next = value ?? !_spatialHudVisible;
-    setState(() {
+    _commitUi(() {
       _spatialHudVisible = next;
-    });
+    }, connection: true, settings: true);
     if (next && !_visionService.handDetectionEnabled) {
       _userDisabledJoystickHands = false;
       unawaited(_visionService.enableHandsSensing(preferFrontCamera: true));
@@ -2486,7 +2527,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       _userDisabledJoystickHands = false;
       await _visionService.enableHandsSensing(preferFrontCamera: true);
     }
-    if (mounted) setState(() {});
+    if (mounted) _commitUi(() {}, connection: true);
   }
 
   void _sendPassthroughControlMessage({
@@ -2785,7 +2826,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
 
   void _recenterController() {
     _laserSteadyDwell.reset();
-    setState(() {
+    _commitUi(() {
       _orientation = vm.Quaternion.identity();
       _angularVelocity.setZero();
       _laserYaw = 0.0;
@@ -2797,15 +2838,15 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       _lastGyroTime = null;
       _steering.calibrate(_wheelOrientation);
       _recenterTriggered = true;
-    });
+    }, controls: true, laser: true, driving: true, telemetry: true);
     _hapticMedium();
     _sendState(force: true);
     _recenterResetTimer?.cancel();
     _recenterResetTimer = Timer(const Duration(milliseconds: 150), () {
       if (mounted) {
-        setState(() {
+        _commitUi(() {
           _recenterTriggered = false;
-        });
+        }, controls: true);
         _sendState();
       }
     });
@@ -2835,6 +2876,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
 
   @override
   void dispose() {
+    _disposing = true;
     _connectionHapticTimer?.cancel();
     _connectionHapticTimer = null;
     _surfaceMounted = false;
@@ -2871,6 +2913,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     _wordsphereTextController.dispose();
     _laserAimViewRevision.dispose();
     _ipController.dispose();
+    Sint.delete<PhoneControllerSintController>(tag: _controllerTag, force: true);
     // The next/current route owns orientation. During replacement this dispose
     // runs after that route mounted and must not overwrite its portrait lock.
     super.dispose();
@@ -2880,11 +2923,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
 
   void _openSettings() {
     if (_settingsOpen) return;
-    setState(() {
+    _commitUi(() {
       _settingsOpen = true;
       _releaseInputs(send: true);
       _surfaceEpoch++;
-    });
+    }, shell: true, settings: true, controls: true);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -3084,7 +3127,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                                   final next = val.single;
                                   _editConnectionTarget();
                                   setModalState(() => _useWifiOverride = next);
-                                  setState(() => _useWifiOverride = next);
+                                  _commitUi(() => _useWifiOverride = next, connection: true);
                                 },
                               ),
                               const SizedBox(height: 8),
@@ -3127,9 +3170,8 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                                           controller: _ipController,
                                           onChanged: (_) {
                                             _editConnectionTarget();
-                                            setState(
-                                              () => _targetEdited = true,
-                                            );
+                                            _commitUi(
+                                              () => _targetEdited = true, connection: true);
                                           },
                                           style: const TextStyle(
                                             color: Colors.white,
@@ -3231,11 +3273,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                             ),
                           ),
                           onChanged: (enabled) {
-                            setState(() {
+                            _commitUi(() {
                               _motionLookEnabled = enabled;
                               _motionLook.reset();
                               _updateJoystick();
-                            });
+                            }, settings: true, controls: true);
                             unawaited(_persistMotionLook(enabled));
                             _sendState(force: true);
                             setModalState(() {});
@@ -3285,7 +3327,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                           style: TextStyle(color: Colors.white60, fontSize: 10),
                         ),
                         onChanged: (val) {
-                          setState(() => _shakeToToggleEnabled = val);
+                          _commitUi(() => _shakeToToggleEnabled = val, settings: true);
                           _shakeDetector.reset();
                           setModalState(() {});
                         },
@@ -3309,7 +3351,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                           style: TextStyle(color: Colors.white60, fontSize: 10),
                         ),
                         onChanged: (val) {
-                          setState(() => _hapticsEnabled = val);
+                          _commitUi(() => _hapticsEnabled = val, settings: true, controls: true);
                           setModalState(() {});
                           _persistHaptics(val);
                           if (val) {
@@ -3643,7 +3685,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                           style: TextStyle(color: Colors.white60, fontSize: 10),
                         ),
                         onChanged: (val) {
-                          setState(() => _dynamicTouchOriginEnabled = val);
+                          _commitUi(() => _dynamicTouchOriginEnabled = val, settings: true, controls: true);
                           setModalState(() {});
                           unawaited(
                             _persistBoolPref(
@@ -3676,7 +3718,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                           style: TextStyle(color: Colors.white60, fontSize: 10),
                         ),
                         onChanged: (val) {
-                          setState(() => _cardinalDetentsEnabled = val);
+                          _commitUi(() => _cardinalDetentsEnabled = val, settings: true, controls: true);
                           setModalState(() {});
                           unawaited(
                             _persistBoolPref(
@@ -3708,7 +3750,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                           style: TextStyle(color: Colors.white60, fontSize: 10),
                         ),
                         onChanged: (val) {
-                          setState(() {
+                          _commitUi(() {
                             _autoWalkLockEnabled = val;
                             if (!val) {
                               _leftAutoWalkController.reset();
@@ -3716,7 +3758,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                               _moveResponse.reset();
                               _updateJoystick();
                             }
-                          });
+                          }, settings: true, controls: true);
                           setModalState(() {});
                           unawaited(
                             _persistBoolPref(
@@ -3781,12 +3823,12 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                         selected: {_rightStickLookMode},
                         onSelectionChanged: (selection) {
                           final next = selection.first;
-                          setState(() {
+                          _commitUi(() {
                             _rightStickLookMode = next;
                             _flickStickController.reset();
                             _inertialTrackballController.reset();
                             _updateJoystick();
-                          });
+                          }, settings: true, controls: true);
                           setModalState(() {});
                           unawaited(_persistRightStickLookMode(next));
                           _hapticClick();
@@ -3905,7 +3947,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         );
       },
     ).whenComplete(() {
-      if (mounted) setState(() => _settingsOpen = false);
+      if (mounted) _commitUi(() => _settingsOpen = false, settings: true, laser: true);
     });
   }
 
@@ -4307,31 +4349,34 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      if (_activeMode == RemoteControllerMode.nes) {
-        final insets = _joystickSafeInsets(context);
-        if (_nesSize != null &&
-            (_nesSize != constraints.biggest || _nesInsets != insets)) {
-          _releaseInputs(send: true);
-          _surfaceEpoch++;
+  Widget build(BuildContext context) => Obx(() {
+    _ui.shellRevision.value;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (_activeMode == RemoteControllerMode.nes) {
+          final insets = _joystickSafeInsets(context);
+          if (_nesSize != null &&
+              (_nesSize != constraints.biggest || _nesInsets != insets)) {
+            _releaseInputs(send: true);
+            _surfaceEpoch++;
+          }
+          _nesSize = constraints.biggest;
+          _nesInsets = insets;
+        } else if (_activeMode == RemoteControllerMode.joystick) {
+          final insets = _joystickSafeInsets(context);
+          if (_joystickSize != null &&
+              (_joystickSize != constraints.biggest ||
+                  _joystickInsets != insets)) {
+            _releaseInputs(send: true);
+            _surfaceEpoch++;
+          }
         }
-        _nesSize = constraints.biggest;
-        _nesInsets = insets;
-      } else if (_activeMode == RemoteControllerMode.joystick) {
-        final insets = _joystickSafeInsets(context);
-        if (_joystickSize != null &&
-            (_joystickSize != constraints.biggest ||
-                _joystickInsets != insets)) {
-          _releaseInputs(send: true);
-          _surfaceEpoch++;
-        }
-      }
-      // Geometry invalidation precedes the keyed surface. Its first new press
-      // must not trigger another subtree replacement with the same epoch.
-      return _buildControllerBody(context);
-    },
-  );
+        // Geometry invalidation precedes the keyed surface. Its first new press
+        // must not trigger another subtree replacement with the same epoch.
+        return _buildControllerBody(context);
+      },
+    );
+  });
 
   Widget _buildControllerBody(BuildContext context) {
     if (_activeMode != RemoteControllerMode.laser) {
@@ -4382,7 +4427,10 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           ),
         ),
         actions: [
-          _buildConnectionPill(),
+          Obx(() {
+            _ui.connectionRevision.value;
+            return _buildConnectionPill();
+          }),
           const SizedBox(width: 2),
           IconButton(
             icon: const Icon(
@@ -4413,7 +4461,10 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
             children: [
               if (widget.isChildRole &&
                   MediaQuery.sizeOf(context).height >= 340) ...[
-                _buildChildRoleBanner(),
+                Obx(() {
+                  _ui.connectionRevision.value;
+                  return _buildChildRoleBanner();
+                }),
                 const SizedBox(height: 4),
               ],
 
@@ -4434,26 +4485,48 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
 
               const SizedBox(height: 3),
 
-              if (_isConnected &&
-                  _linkQuality?.advisory != null &&
-                  _dismissedAdvisoryCode != _linkQuality!.advisory!.code &&
-                  MediaQuery.sizeOf(context).height >= 360) ...[
-                _buildLinkAdvisoryBanner(_linkQuality!.advisory!),
-                const SizedBox(height: 2),
-              ],
+              Obx(() {
+                _ui.connectionRevision.value;
+                if (!(_isConnected &&
+                    _linkQuality?.advisory != null &&
+                    _dismissedAdvisoryCode != _linkQuality!.advisory!.code &&
+                    MediaQuery.sizeOf(context).height >= 360)) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: _buildLinkAdvisoryBanner(_linkQuality!.advisory!),
+                );
+              }),
 
               // Real-time Telemetry Bar
-              _buildTelemetryBar(),
-              if (_motionCapability != VrMotionCapability.available)
-                Text(
-                  _motionCapability == VrMotionCapability.checking
-                      ? VrJoystickTranslationConstants.gyroCheckingNotice
-                      : VrJoystickTranslationConstants.gyroUnavailableNotice,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.amber, fontSize: 10),
-                ),
+              Obx(() {
+                _ui.telemetryRevision.value;
+                _ui.connectionRevision.value;
+                _ui.laserRevision.value;
+                _ui.settingsRevision.value;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildTelemetryBar(),
+                    if (_motionCapability != VrMotionCapability.available)
+                      Text(
+                        _motionCapability == VrMotionCapability.checking
+                            ? VrJoystickTranslationConstants.gyroCheckingNotice
+                            : VrJoystickTranslationConstants
+                                  .gyroUnavailableNotice,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.amber,
+                          fontSize: 10,
+                        ),
+                      ),
+                  ],
+                );
+              }),
             ],
           ),
         ),
@@ -4599,64 +4672,68 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       bool accepts() =>
           _activeMode == RemoteControllerMode.nes &&
           _acceptsSurfaceInput(epoch);
-      return NesControllerLayout(
-        key: ValueKey('${VrJoystickConstants.keyNesControlsPrefix}$epoch'),
-        preview: castUri == null ? null : _castImagePanel(castUri),
-        connected: _isConnected,
-        onConnect: _isConnecting || !_hasConnectionTarget ? null : _connect,
-        onSettings: _openSettings,
-        captions: {
-          VrJoystickConstants.actionKeyA:
-              _hostActions[VrJoystickConstants.actionKeyA] ??
-              VrJoystickTranslationConstants.nesCaptionA,
-          VrJoystickConstants.actionKeyB:
-              _hostActions[VrJoystickConstants.actionKeyX] ??
-              VrJoystickTranslationConstants.nesCaptionB,
-          VrJoystickConstants.nesKeyStart:
-              _hostActions[VrJoystickConstants.actionKeyY] ??
-              VrJoystickTranslationConstants.nesCaptionStart,
-          VrJoystickConstants.nesKeySelect:
-              _hostActions[VrJoystickConstants.actionKeyL] ??
-              VrJoystickTranslationConstants.nesCaptionSelect,
-          VrJoystickConstants.nesKeyHome:
-              _hostActions[VrJoystickConstants.actionKeyB] ??
-              VrJoystickTranslationConstants.nesCaptionHome,
-        },
-        pressed: {
-          if (_btnAActive) VrJoystickConstants.actionKeyA,
-          if (_btnXActive) VrJoystickConstants.actionKeyB,
-          if (_btnYActive) VrJoystickConstants.nesKeyStart,
-          if (_btnLActive) VrJoystickConstants.nesKeySelect,
-          if (_btnBActive) VrJoystickConstants.nesKeyHome,
-        },
-        onDirection: (x, y) {
-          if (!accepts()) return;
-          setState(() {
-            _stickX = x;
-            _stickY = y;
-          });
-          _sendState(force: true);
-        },
-        onButton: (button, down) {
-          if (!accepts()) return;
-          setState(() {
-            switch (button) {
-              case VrJoystickConstants.actionKeyA:
-                _btnAActive = down;
-              case VrJoystickConstants.actionKeyB:
-                _btnXActive = down;
-              case VrJoystickConstants.nesKeyStart:
-                _btnYActive = down;
-              case VrJoystickConstants.nesKeySelect:
-                _btnLActive = down;
-              case VrJoystickConstants.nesKeyHome:
-                _btnBActive = down;
-            }
-          });
-          if (down) _hapticClick();
-          _sendState(force: true);
-        },
-      );
+      return Obx(() {
+        _ui.controlsRevision.value;
+        _ui.connectionRevision.value;
+        return NesControllerLayout(
+          key: ValueKey('${VrJoystickConstants.keyNesControlsPrefix}$epoch'),
+          preview: castUri == null ? null : _castImagePanel(castUri),
+          connected: _isConnected,
+          onConnect: _isConnecting || !_hasConnectionTarget ? null : _connect,
+          onSettings: _openSettings,
+          captions: {
+            VrJoystickConstants.actionKeyA:
+                _hostActions[VrJoystickConstants.actionKeyA] ??
+                VrJoystickTranslationConstants.nesCaptionA,
+            VrJoystickConstants.actionKeyB:
+                _hostActions[VrJoystickConstants.actionKeyX] ??
+                VrJoystickTranslationConstants.nesCaptionB,
+            VrJoystickConstants.nesKeyStart:
+                _hostActions[VrJoystickConstants.actionKeyY] ??
+                VrJoystickTranslationConstants.nesCaptionStart,
+            VrJoystickConstants.nesKeySelect:
+                _hostActions[VrJoystickConstants.actionKeyL] ??
+                VrJoystickTranslationConstants.nesCaptionSelect,
+            VrJoystickConstants.nesKeyHome:
+                _hostActions[VrJoystickConstants.actionKeyB] ??
+                VrJoystickTranslationConstants.nesCaptionHome,
+          },
+          pressed: {
+            if (_btnAActive) VrJoystickConstants.actionKeyA,
+            if (_btnXActive) VrJoystickConstants.actionKeyB,
+            if (_btnYActive) VrJoystickConstants.nesKeyStart,
+            if (_btnLActive) VrJoystickConstants.nesKeySelect,
+            if (_btnBActive) VrJoystickConstants.nesKeyHome,
+          },
+          onDirection: (x, y) {
+            if (!accepts()) return;
+            _commitUi(() {
+              _stickX = x;
+              _stickY = y;
+            }, telemetry: true);
+            _sendState(force: true);
+          },
+          onButton: (button, down) {
+            if (!accepts()) return;
+            _commitUi(() {
+              switch (button) {
+                case VrJoystickConstants.actionKeyA:
+                  _btnAActive = down;
+                case VrJoystickConstants.actionKeyB:
+                  _btnXActive = down;
+                case VrJoystickConstants.nesKeyStart:
+                  _btnYActive = down;
+                case VrJoystickConstants.nesKeySelect:
+                  _btnLActive = down;
+                case VrJoystickConstants.nesKeyHome:
+                  _btnBActive = down;
+              }
+            }, controls: true);
+            if (down) _hapticClick();
+            _sendState(force: true);
+          },
+        );
+      });
     },
   );
 
@@ -4719,33 +4796,45 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                               fontSize: 16,
                             ),
                           ),
-                          _buildDrivingStatus(),
+                          Obx(() {
+                            _ui.drivingRevision.value;
+                            _ui.connectionRevision.value;
+                            _ui.settingsRevision.value;
+                            return _buildDrivingStatus();
+                          }),
                         ],
                       ),
                     ),
                   ),
                   SizedBox(width: gap),
-                  TextButton(
-                    onPressed: _toggleDrivingPause,
-                    style: TextButton.styleFrom(
-                      minimumSize: Size.square(target),
-                    ),
-                    child: Text(
-                      _steering.state.paused
-                          ? VrJoystickTranslationConstants.drivingButtonContinue
-                          : VrJoystickTranslationConstants.drivingButtonPause,
-                    ),
-                  ),
+                  Obx(() {
+                    _ui.drivingRevision.value;
+                    return TextButton(
+                      onPressed: _toggleDrivingPause,
+                      style: TextButton.styleFrom(
+                        minimumSize: Size.square(target),
+                      ),
+                      child: Text(
+                        _steering.state.paused
+                            ? VrJoystickTranslationConstants
+                                  .drivingButtonContinue
+                            : VrJoystickTranslationConstants.drivingButtonPause,
+                      ),
+                    );
+                  }),
                   SizedBox(width: gap),
-                  TextButton(
-                    onPressed: _isConnecting || !_hasConnectionTarget
-                        ? null
-                        : _connect,
-                    style: TextButton.styleFrom(
-                      minimumSize: Size.square(target),
-                    ),
-                    child: Text(_primaryConnectButtonLabel),
-                  ),
+                  Obx(() {
+                    _ui.connectionRevision.value;
+                    return TextButton(
+                      onPressed: _isConnecting || !_hasConnectionTarget
+                          ? null
+                          : _connect,
+                      style: TextButton.styleFrom(
+                        minimumSize: Size.square(target),
+                      ),
+                      child: Text(_primaryConnectButtonLabel),
+                    );
+                  }),
                   SizedBox(width: gap),
                   IconButton(
                     tooltip:
@@ -4768,22 +4857,29 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                 children: [
                   Expanded(
                     flex: 3,
-                    child: _buildButton(
-                      key: const ValueKey(
-                        VrJoystickConstants.keyDrivingBrakePedal,
-                      ),
-                      title: VrJoystickTranslationConstants.drivingBrakeTitle,
-                      subtitle:
-                          VrJoystickTranslationConstants.drivingBrakeSubtitle,
-                      icon: Icons.arrow_downward_rounded,
-                      emphasizeTitle: true,
-                      isActive: _brakePedalHeld,
-                      colors: const [Color(0xFFDD4848), Color(0xFF7E2547)],
-                      onDown: () => setState(
-                        () => _brakePedalHeld = !_steering.state.paused,
-                      ),
-                      onUp: () => setState(() => _brakePedalHeld = false),
-                    ),
+                    child: Obx(() {
+                      _ui.controlsRevision.value;
+                      return _buildButton(
+                        key: const ValueKey(
+                          VrJoystickConstants.keyDrivingBrakePedal,
+                        ),
+                        title: VrJoystickTranslationConstants.drivingBrakeTitle,
+                        subtitle:
+                            VrJoystickTranslationConstants.drivingBrakeSubtitle,
+                        icon: Icons.arrow_downward_rounded,
+                        emphasizeTitle: true,
+                        isActive: _brakePedalHeld,
+                        colors: const [Color(0xFFDD4848), Color(0xFF7E2547)],
+                        onDown: () => _commitUi(
+                          () => _brakePedalHeld = !_steering.state.paused,
+                          controls: true,
+                        ),
+                        onUp: () => _commitUi(
+                          () => _brakePedalHeld = false,
+                          controls: true,
+                        ),
+                      );
+                    }),
                   ),
                   SizedBox(width: gap),
                   Expanded(
@@ -4792,31 +4888,46 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                       children: [
                         SizedBox(
                           height: target,
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: control(
-                                  VrJoystickConstants.actionKeyL,
-                                  VrJoystickTranslationConstants
-                                      .drivingViewMinus,
-                                  _btnLActive,
-                                  () => setState(() => _btnLActive = true),
-                                  () => setState(() => _btnLActive = false),
+                          child: Obx(() {
+                            _ui.controlsRevision.value;
+                            return Row(
+                              children: [
+                                Expanded(
+                                  child: control(
+                                    VrJoystickConstants.actionKeyL,
+                                    VrJoystickTranslationConstants
+                                        .drivingViewMinus,
+                                    _btnLActive,
+                                    () => _commitUi(
+                                      () => _btnLActive = true,
+                                      controls: true,
+                                    ),
+                                    () => _commitUi(
+                                      () => _btnLActive = false,
+                                      controls: true,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                              SizedBox(width: gap),
-                              Expanded(
-                                child: control(
-                                  VrJoystickConstants.actionKeyR,
-                                  VrJoystickTranslationConstants
-                                      .drivingViewPlus,
-                                  _btnRActive,
-                                  () => setState(() => _btnRActive = true),
-                                  () => setState(() => _btnRActive = false),
+                                SizedBox(width: gap),
+                                Expanded(
+                                  child: control(
+                                    VrJoystickConstants.actionKeyR,
+                                    VrJoystickTranslationConstants
+                                        .drivingViewPlus,
+                                    _btnRActive,
+                                    () => _commitUi(
+                                      () => _btnRActive = true,
+                                      controls: true,
+                                    ),
+                                    () => _commitUi(
+                                      () => _btnRActive = false,
+                                      controls: true,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
+                              ],
+                            );
+                          }),
                         ),
                         Expanded(
                           child: ValueListenableBuilder<Uri?>(
@@ -4830,15 +4941,19 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                                 key: const ValueKey(
                                   VrJoystickConstants.keyDrivingWheel,
                                 ),
-                                child: CustomPaint(
-                                  painter: VrDrivingWheelPainter(
-                                    angle:
-                                        _steering.state.steering *
-                                        _steering.rangeRadians,
-                                    available: _steering.motionAvailable,
-                                  ),
-                                  child: const SizedBox.expand(),
-                                ),
+                                child: Obx(() {
+                                  _ui.drivingRevision.value;
+                                  _ui.settingsRevision.value;
+                                  return CustomPaint(
+                                    painter: VrDrivingWheelPainter(
+                                      angle:
+                                          _steering.state.steering *
+                                          _steering.rangeRadians,
+                                      available: _steering.motionAvailable,
+                                    ),
+                                    child: const SizedBox.expand(),
+                                  );
+                                }),
                               ),
                             ),
                           ),
@@ -4870,23 +4985,30 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                   SizedBox(width: gap),
                   Expanded(
                     flex: 3,
-                    child: _buildButton(
-                      key: const ValueKey(
-                        VrJoystickConstants.keyDrivingThrottlePedal,
-                      ),
-                      title:
-                          VrJoystickTranslationConstants.drivingThrottleTitle,
-                      subtitle: VrJoystickTranslationConstants
-                          .drivingThrottleSubtitle,
-                      icon: Icons.arrow_upward_rounded,
-                      emphasizeTitle: true,
-                      isActive: _throttlePedalHeld,
-                      colors: const [Color(0xFF119D78), Color(0xFF096249)],
-                      onDown: () => setState(
-                        () => _throttlePedalHeld = !_steering.state.paused,
-                      ),
-                      onUp: () => setState(() => _throttlePedalHeld = false),
-                    ),
+                    child: Obx(() {
+                      _ui.controlsRevision.value;
+                      return _buildButton(
+                        key: const ValueKey(
+                          VrJoystickConstants.keyDrivingThrottlePedal,
+                        ),
+                        title:
+                            VrJoystickTranslationConstants.drivingThrottleTitle,
+                        subtitle: VrJoystickTranslationConstants
+                            .drivingThrottleSubtitle,
+                        icon: Icons.arrow_upward_rounded,
+                        emphasizeTitle: true,
+                        isActive: _throttlePedalHeld,
+                        colors: const [Color(0xFF119D78), Color(0xFF096249)],
+                        onDown: () => _commitUi(
+                          () => _throttlePedalHeld = !_steering.state.paused,
+                          controls: true,
+                        ),
+                        onUp: () => _commitUi(
+                          () => _throttlePedalHeld = false,
+                          controls: true,
+                        ),
+                      );
+                    }),
                   ),
                 ],
               ),
@@ -4894,60 +5016,77 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
             SizedBox(height: gap),
             SizedBox(
               height: target,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: control(
-                      VrJoystickConstants.actionKeyX,
-                      _actionLabel(VrJoystickConstants.actionKeyX),
-                      _btnXActive,
-                      () {
-                        setState(() {
-                          _steering.setPaused(true);
-                          _releaseInputs();
-                          _surfaceEpoch++;
-                        });
-                        _pulseDrivingAction(reset: true);
-                      },
-                      () => setState(() => _btnXActive = false),
+              child: Obx(() {
+                _ui.controlsRevision.value;
+                return Row(
+                  children: [
+                    Expanded(
+                      child: control(
+                        VrJoystickConstants.actionKeyX,
+                        _actionLabel(VrJoystickConstants.actionKeyX),
+                        _btnXActive,
+                        () {
+                          _commitUi(
+                            () {
+                              _steering.setPaused(true);
+                              _releaseInputs();
+                              _surfaceEpoch++;
+                            },
+                            shell: true,
+                            driving: true,
+                            controls: true,
+                          );
+                          _pulseDrivingAction(reset: true);
+                        },
+                        () =>
+                            _commitUi(() => _btnXActive = false, controls: true),
+                      ),
                     ),
-                  ),
-                  SizedBox(width: gap),
-                  Expanded(
-                    child: control(
-                      VrJoystickConstants.actionKeyY,
-                      _actionLabel(VrJoystickConstants.actionKeyY),
-                      _btnYActive,
-                      () => setState(() => _btnYActive = true),
-                      () => setState(() => _btnYActive = false),
+                    SizedBox(width: gap),
+                    Expanded(
+                      child: control(
+                        VrJoystickConstants.actionKeyY,
+                        _actionLabel(VrJoystickConstants.actionKeyY),
+                        _btnYActive,
+                        () =>
+                            _commitUi(() => _btnYActive = true, controls: true),
+                        () =>
+                            _commitUi(() => _btnYActive = false, controls: true),
+                      ),
                     ),
-                  ),
-                  SizedBox(width: gap),
-                  Expanded(
-                    child: control(
-                      VrJoystickConstants.actionKeyA,
-                      VrJoystickTranslationConstants.drivingPauseResumeCaption,
-                      _btnAActive,
-                      _toggleDrivingPause,
-                      () {},
+                    SizedBox(width: gap),
+                    Expanded(
+                      child: control(
+                        VrJoystickConstants.actionKeyA,
+                        VrJoystickTranslationConstants
+                            .drivingPauseResumeCaption,
+                        _btnAActive,
+                        _toggleDrivingPause,
+                        () {},
+                      ),
                     ),
-                  ),
-                  SizedBox(width: gap),
-                  Expanded(
-                    child: control(
-                      VrJoystickConstants.actionKeyB,
-                      _actionLabel(VrJoystickConstants.actionKeyB),
-                      _btnBActive,
-                      () => setState(() {
-                        _steering.setPaused(true);
-                        _releaseInputs();
-                        _btnBActive = true;
-                      }),
-                      () => setState(() => _btnBActive = false),
+                    SizedBox(width: gap),
+                    Expanded(
+                      child: control(
+                        VrJoystickConstants.actionKeyB,
+                        _actionLabel(VrJoystickConstants.actionKeyB),
+                        _btnBActive,
+                        () => _commitUi(
+                          () {
+                            _steering.setPaused(true);
+                            _releaseInputs();
+                            _btnBActive = true;
+                          },
+                          driving: true,
+                          controls: true,
+                        ),
+                        () =>
+                            _commitUi(() => _btnBActive = false, controls: true),
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                );
+              }),
             ),
           ],
         ),
@@ -5027,10 +5166,8 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
             }
           }
 
-          return Positioned.fromRect(
-            rect: rect,
-            child: _exclusivePassthroughControl(
-              VrYinYangButtonPair(
+          return _exclusivePassthroughControl(
+            VrYinYangButtonPair(
                 width: rect.width,
                 height: rect.height,
                 emphasized: emphasized,
@@ -5213,7 +5350,6 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                       }
                     : null,
               ),
-            ),
           );
         }
 
@@ -5280,164 +5416,175 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           return Positioned.fromRect(
             rect: rect,
             child: ClipOval(
-              child: VirtualThumbstick(
-                key: ValueKey(
-                  movement
-                      ? VrJoystickConstants.keyJoystickMoveStick
-                      : VrJoystickConstants.keyJoystickLookStick,
-                ),
-                controller: movement
-                    ? _moveStickController
-                    : _lookStickController,
-                size: rect.width,
-                knobRadius: rect.width * .195,
-                centerLabel: movement
-                    ? (_turboLocked ? 'TURBO ⚡' : 'MOVER')
-                    : 'MIRAR',
-                // The radial response applies one continuous deadzone.
-                deadzone: 0,
-                horizontalEnabled: movement || _horizontalLookEnabled,
-                accentColor: movement
-                    ? (_turboLocked
-                          ? const Color(0xFFF59E0B)
-                          : const Color(0xFF00E5FF))
-                    : const Color(0xFF818CF8),
-                hapticsEnabled: _hapticsEnabled,
-                dynamicTouchOrigin: _dynamicTouchOriginEnabled,
-                enableCardinalDetents: _cardinalDetentsEnabled,
-                isAutoWalkLocked:
-                    movement && _leftAutoWalkController.isAutoWalkLocked,
-                enableRimDpad: movement && !driving,
-                onDpadChanged: movement
-                    ? (dx, dy) {
-                        if (!_acceptsSurfaceInput(surfaceEpoch)) return;
-                        _dpadX = dx;
-                        _dpadY = dy;
+              child: Obx(() {
+                _ui.controlsRevision.value;
+                _ui.settingsRevision.value;
+                return VirtualThumbstick(
+                  key: ValueKey(
+                    movement
+                        ? VrJoystickConstants.keyJoystickMoveStick
+                        : VrJoystickConstants.keyJoystickLookStick,
+                  ),
+                  controller: movement
+                      ? _moveStickController
+                      : _lookStickController,
+                  size: rect.width,
+                  knobRadius: rect.width * .195,
+                  centerLabel: movement
+                      ? (_turboLocked ? 'TURBO ⚡' : 'MOVER')
+                      : 'MIRAR',
+                  // The radial response applies one continuous deadzone.
+                  deadzone: 0,
+                  horizontalEnabled: movement || _horizontalLookEnabled,
+                  accentColor: movement
+                      ? (_turboLocked
+                            ? const Color(0xFFF59E0B)
+                            : const Color(0xFF00E5FF))
+                      : const Color(0xFF818CF8),
+                  hapticsEnabled: _hapticsEnabled,
+                  dynamicTouchOrigin: _dynamicTouchOriginEnabled,
+                  enableCardinalDetents: _cardinalDetentsEnabled,
+                  isAutoWalkLocked:
+                      movement && _leftAutoWalkController.isAutoWalkLocked,
+                  enableRimDpad: movement && !driving,
+                  onDpadChanged: movement
+                      ? (dx, dy) {
+                          if (!_acceptsSurfaceInput(surfaceEpoch)) return;
+                          _dpadX = dx;
+                          _dpadY = dy;
+                          _sendState(force: true);
+                        }
+                      : null,
+                  onPressed: (pressed) {
+                    if (!_acceptsSurfaceInput(surfaceEpoch)) return;
+                    final nowUs = _nowUs;
+                    if (movement) {
+                      if (pressed) {
+                        final doubleTapped = _leftAutoWalkController
+                            .onPointerDown(nowUs);
+                        if (doubleTapped) {
+                          // Double-tap on MOVER toggles Turbo (ZL) ON/OFF so
+                          // shoulder/face buttons stay free for richer actions.
+                          _commitUi(
+                            () => _turboLocked = !_turboLocked,
+                            controls: true,
+                          );
+                          _hapticDoublePulse();
+                          _pulseStickClick();
+                        }
+                        if (!_leftAutoWalkController.isAutoWalkLocked) {
+                          _moveAtEdge = false;
+                          _moveResponse.reset();
+                        }
+                        _updateJoystick(nowUs: nowUs);
                         _sendState(force: true);
                       }
-                    : null,
-                onPressed: (pressed) {
-                  if (!_acceptsSurfaceInput(surfaceEpoch)) return;
-                  final nowUs = _nowUs;
-                  if (movement) {
-                    if (pressed) {
-                      final doubleTapped = _leftAutoWalkController
-                          .onPointerDown(nowUs);
-                      if (doubleTapped) {
-                        // Double-tap on MOVER toggles Turbo (ZL) ON/OFF so
-                        // shoulder/face buttons stay free for richer actions.
-                        setState(() => _turboLocked = !_turboLocked);
-                        _hapticDoublePulse();
-                        _pulseStickClick();
+                    } else {
+                      _lookStickHeld = pressed;
+                      if (pressed) {
+                        _inertialTrackballController.onTouchDown(nowUs);
+                        final doubleTapped = _rightStickClickDetector
+                            .onPointerDown(nowUs);
+                        if (doubleTapped) {
+                          if (!driving) {
+                            // Double-tap on MIRAR toggles straight into Laser mode.
+                            _hapticDoublePulse();
+                            _selectRightControl(true);
+                            return;
+                          }
+                          _pulseStickClick();
+                        }
                       }
-                      if (!_leftAutoWalkController.isAutoWalkLocked) {
-                        _moveAtEdge = false;
-                        _moveResponse.reset();
-                      }
+                      _motionLook.setActive(
+                        pressed && _motionLookEnabled,
+                        nowUs,
+                      );
+                      if (!pressed) _lookResponse.reset();
                       _updateJoystick(nowUs: nowUs);
                       _sendState(force: true);
                     }
-                  } else {
-                    _lookStickHeld = pressed;
-                    if (pressed) {
-                      _inertialTrackballController.onTouchDown(nowUs);
-                      final doubleTapped = _rightStickClickDetector
-                          .onPointerDown(nowUs);
-                      if (doubleTapped) {
-                        if (!driving) {
-                          // Double-tap on MIRAR toggles straight into Laser mode.
-                          _hapticDoublePulse();
-                          _selectRightControl(true);
-                          return;
-                        }
-                        _pulseStickClick();
+                  },
+                  onChanged: (x, y) {
+                    if (!_acceptsSurfaceInput(surfaceEpoch)) return;
+                    final nowUs = _nowUs;
+                    if (movement) {
+                      final justLocked = _leftAutoWalkController.onStickChanged(
+                        x,
+                        y,
+                        timestampUs: nowUs,
+                        autoWalkEnabled: _autoWalkLockEnabled,
+                      );
+                      if (justLocked) {
+                        _hapticMedium();
+                      }
+                      final radiusSquared = x * x + y * y;
+                      _moveAtEdge =
+                          _leftAutoWalkController.isAutoWalkLocked ||
+                          (radiusSquared.isFinite &&
+                              radiusSquared >=
+                                  (_moveAtEdge ? .84 * .84 : .92 * .92));
+                      _moveResponse.setInput(x, y);
+                    } else {
+                      _rawLookX = _horizontalLookEnabled ? x : 0.0;
+                      _rawLookY = y;
+                      _rightStickClickDetector.onStickChanged(
+                        x,
+                        y,
+                        timestampUs: nowUs,
+                        autoWalkEnabled: false,
+                      );
+                      if (_rightStickLookMode ==
+                          VrRightStickLookMode.inertialTrackball) {
+                        _inertialTrackballController.onTouchMove(
+                          _rawLookX,
+                          _rawLookY,
+                          timestampUs: nowUs,
+                        );
+                      }
+                      _lookResponse.setInput(_rawLookX, _rawLookY);
+                    }
+                    _updateJoystick(nowUs: nowUs);
+                    _sendState();
+                  },
+                  onRelease: () {
+                    if (!_acceptsSurfaceInput(surfaceEpoch)) return;
+                    final nowUs = _nowUs;
+                    if (movement) {
+                      final locked = _leftAutoWalkController.onPointerUp(
+                        nowUs,
+                        autoWalkEnabled: _autoWalkLockEnabled,
+                      );
+                      if (locked) {
+                        _commitUi(() {
+                          _moveAtEdge = true;
+                          _moveResponse.setInput(0.0, 1.0);
+                        }, controls: true);
+                      } else {
+                        _moveAtEdge = false;
+                        _moveResponse.reset();
+                      }
+                    } else {
+                      _rightStickClickDetector.onPointerUp(
+                        nowUs,
+                        autoWalkEnabled: false,
+                      );
+                      _rawLookX = 0.0;
+                      _rawLookY = 0.0;
+                      _lookResponse.reset();
+                      _lookStickHeld = false;
+                      _motionLook.setActive(false, nowUs);
+                      if (_rightStickLookMode ==
+                          VrRightStickLookMode.inertialTrackball) {
+                        _inertialTrackballController.onTouchUp();
+                      } else {
+                        _flickStickController.reset();
                       }
                     }
-                    _motionLook.setActive(pressed && _motionLookEnabled, nowUs);
-                    if (!pressed) _lookResponse.reset();
                     _updateJoystick(nowUs: nowUs);
                     _sendState(force: true);
-                  }
-                },
-                onChanged: (x, y) {
-                  if (!_acceptsSurfaceInput(surfaceEpoch)) return;
-                  final nowUs = _nowUs;
-                  if (movement) {
-                    final justLocked = _leftAutoWalkController.onStickChanged(
-                      x,
-                      y,
-                      timestampUs: nowUs,
-                      autoWalkEnabled: _autoWalkLockEnabled,
-                    );
-                    if (justLocked) {
-                      _hapticMedium();
-                    }
-                    final radiusSquared = x * x + y * y;
-                    _moveAtEdge =
-                        _leftAutoWalkController.isAutoWalkLocked ||
-                        (radiusSquared.isFinite &&
-                            radiusSquared >=
-                                (_moveAtEdge ? .84 * .84 : .92 * .92));
-                    _moveResponse.setInput(x, y);
-                  } else {
-                    _rawLookX = _horizontalLookEnabled ? x : 0.0;
-                    _rawLookY = y;
-                    _rightStickClickDetector.onStickChanged(
-                      x,
-                      y,
-                      timestampUs: nowUs,
-                      autoWalkEnabled: false,
-                    );
-                    if (_rightStickLookMode ==
-                        VrRightStickLookMode.inertialTrackball) {
-                      _inertialTrackballController.onTouchMove(
-                        _rawLookX,
-                        _rawLookY,
-                        timestampUs: nowUs,
-                      );
-                    }
-                    _lookResponse.setInput(_rawLookX, _rawLookY);
-                  }
-                  _updateJoystick(nowUs: nowUs);
-                  _sendState();
-                },
-                onRelease: () {
-                  if (!_acceptsSurfaceInput(surfaceEpoch)) return;
-                  final nowUs = _nowUs;
-                  if (movement) {
-                    final locked = _leftAutoWalkController.onPointerUp(
-                      nowUs,
-                      autoWalkEnabled: _autoWalkLockEnabled,
-                    );
-                    if (locked) {
-                      _moveAtEdge = true;
-                      _moveResponse.setInput(0.0, 1.0);
-                      setState(() {});
-                    } else {
-                      _moveAtEdge = false;
-                      _moveResponse.reset();
-                    }
-                  } else {
-                    _rightStickClickDetector.onPointerUp(
-                      nowUs,
-                      autoWalkEnabled: false,
-                    );
-                    _rawLookX = 0.0;
-                    _rawLookY = 0.0;
-                    _lookResponse.reset();
-                    _lookStickHeld = false;
-                    _motionLook.setActive(false, nowUs);
-                    if (_rightStickLookMode ==
-                        VrRightStickLookMode.inertialTrackball) {
-                      _inertialTrackballController.onTouchUp();
-                    } else {
-                      _flickStickController.reset();
-                    }
-                  }
-                  _updateJoystick(nowUs: nowUs);
-                  _sendState(force: true);
-                },
-              ),
+                  },
+                );
+              }),
             ),
           );
         }
@@ -5512,7 +5659,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
               _lastPassthroughHapticBucket =
                   (_passthroughGesture.passthroughMix * 4).round();
               _hapticLight();
-              setState(() {});
+              _commitUi(() {}, passthrough: true);
             }
           },
           onPointerMove: (event) {
@@ -5535,7 +5682,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                 _lastPassthroughHapticBucket = bucket;
                 _hapticClick();
               }
-              setState(() {});
+              _commitUi(() {}, passthrough: true);
               _sendState();
             }
           },
@@ -5549,7 +5696,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
             if (changed && mounted) {
               _sendGesturePassthroughChange(previousMix);
               _hapticMedium();
-              setState(() {});
+              _commitUi(() {}, passthrough: true);
               _sendState(force: true);
             }
           },
@@ -5562,7 +5709,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
             );
             if (changed && mounted) {
               _sendGesturePassthroughChange(previousMix);
-              setState(() {});
+              _commitUi(() {}, passthrough: true);
               _sendState(force: true);
             }
           },
@@ -5587,19 +5734,22 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
               Positioned.fromRect(
                 rect: deck.centerPanel,
                 child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0A1020),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color:
-                            (_btnGripActive
-                                    ? const Color(0xFFFF9100)
-                                    : const Color(0xFF00E5FF))
-                                .withValues(alpha: .30),
+                  child: Obx(() {
+                    _ui.controlsRevision.value;
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0A1020),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color:
+                              (_btnGripActive
+                                      ? const Color(0xFFFF9100)
+                                      : const Color(0xFF00E5FF))
+                                  .withValues(alpha: .30),
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  }),
                 ),
               ),
               // Expanded stick-capture halos inside each deck
@@ -5610,189 +5760,268 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
               Positioned.fromRect(
                 rect: deck.leftShoulderRect,
                 child: _exclusivePassthroughControl(
-                  VrDeckShoulderPill(
-                    buttonKey: const ValueKey(
-                      '${VrJoystickConstants.keyJoystickButtonPrefix}${VrJoystickConstants.actionKeyL}',
-                    ),
-                    title: VrJoystickConstants.actionKeyL,
-                    subtitle: _actionLabel(VrJoystickConstants.actionKeyL),
-                    leadingIcon: Icons.keyboard_alt_outlined,
-                    active: _btnLActive,
-                    accent: const Color(0xFF38BDF8),
-                    onChanged: (down) {
-                      if (!_acceptsSurfaceInput(surfaceEpoch)) return;
-                      setState(
-                        () => _btnLActive =
-                            down && (!driving || !_steering.state.paused),
-                      );
-                      if (down) {
-                        _hapticMedium();
-                      } else {
-                        _hapticLight();
-                      }
-                      _sendState();
-                    },
-                  ),
+                  Obx(() {
+                    _ui.controlsRevision.value;
+                    return VrDeckShoulderPill(
+                      buttonKey: const ValueKey(
+                        '${VrJoystickConstants.keyJoystickButtonPrefix}${VrJoystickConstants.actionKeyL}',
+                      ),
+                      title: VrJoystickConstants.actionKeyL,
+                      subtitle: _actionLabel(VrJoystickConstants.actionKeyL),
+                      leadingIcon: Icons.keyboard_alt_outlined,
+                      active: _btnLActive,
+                      accent: const Color(0xFF38BDF8),
+                      onChanged: (down) {
+                        if (!_acceptsSurfaceInput(surfaceEpoch)) return;
+                        _commitUi(
+                          () => _btnLActive =
+                              down && (!driving || !_steering.state.paused),
+                          controls: true,
+                        );
+                        if (down) {
+                          _hapticMedium();
+                        } else {
+                          _hapticLight();
+                        }
+                        _sendState();
+                      },
+                    );
+                  }),
                 ),
               ),
               Positioned.fromRect(
                 rect: deck.rightShoulderRect,
                 child: _exclusivePassthroughControl(
-                  VrDeckShoulderPill(
-                    buttonKey: const ValueKey(
-                      '${VrJoystickConstants.keyJoystickButtonPrefix}${VrJoystickConstants.actionKeyR}',
-                    ),
-                    title: VrJoystickConstants.actionKeyR,
-                    subtitle: _actionLabel(VrJoystickConstants.actionKeyR),
-                    leadingIcon: Icons.menu_rounded,
-                    active: _btnRActive,
-                    accent: const Color(0xFF818CF8),
-                    onChanged: (down) {
-                      if (!_acceptsSurfaceInput(surfaceEpoch)) return;
-                      setState(
-                        () => _btnRActive =
-                            down && (!driving || !_steering.state.paused),
-                      );
-                      if (down) {
-                        _hapticMedium();
-                      } else {
-                        _hapticLight();
-                      }
-                      _sendState();
-                    },
-                  ),
+                  Obx(() {
+                    _ui.controlsRevision.value;
+                    return VrDeckShoulderPill(
+                      buttonKey: const ValueKey(
+                        '${VrJoystickConstants.keyJoystickButtonPrefix}${VrJoystickConstants.actionKeyR}',
+                      ),
+                      title: VrJoystickConstants.actionKeyR,
+                      subtitle: _actionLabel(VrJoystickConstants.actionKeyR),
+                      leadingIcon: Icons.menu_rounded,
+                      active: _btnRActive,
+                      accent: const Color(0xFF818CF8),
+                      onChanged: (down) {
+                        if (!_acceptsSurfaceInput(surfaceEpoch)) return;
+                        _commitUi(
+                          () => _btnRActive =
+                              down && (!driving || !_steering.state.paused),
+                          controls: true,
+                        );
+                        if (down) {
+                          _hapticMedium();
+                        } else {
+                          _hapticLight();
+                        }
+                        _sendState();
+                      },
+                    );
+                  }),
                 ),
               ),
               // LEFT DECK (1D layout): Top L -> X/Y above -> MOVER Stick -> A/B below
-              yinYangPair(
+              Positioned.fromRect(
                 rect: deck.leftTopPairRect,
-                isLeftWing: true,
-                emphasized: lookActive && !moveActive,
-                cradleEdge: VrYinYangCradleEdge.bottom,
-                firstTitle: VrJoystickConstants.actionKeyX,
-                firstSubtitle: _actionLabel(VrJoystickConstants.actionKeyX),
-                firstActive: _btnXActive,
-                firstColor: const Color(0xFF60A5FA),
-                onFirstDown: () {
-                  if (driving) {
-                    setState(() {
-                      _steering.setPaused(true);
-                      _releaseInputs();
-                      _surfaceEpoch++;
-                    });
-                    _pulseDrivingAction(reset: true);
-                  } else {
-                    setState(() => _btnXActive = true);
-                  }
-                },
-                onFirstUp: () => setState(() => _btnXActive = false),
-                secondTitle: VrJoystickConstants.actionKeyY,
-                secondSubtitle: _actionLabel(VrJoystickConstants.actionKeyY),
-                secondActive: _btnYActive,
-                secondColor: const Color(0xFFFBBF24),
-                onSecondDown: () => setState(() => _btnYActive = true),
-                onSecondUp: () => setState(() => _btnYActive = false),
-              ),
-              yinYangPair(
-                rect: deck.leftBottomPairRect,
-                isLeftWing: true,
-                emphasized: lookActive && !moveActive,
-                cradleEdge: VrYinYangCradleEdge.top,
-                firstKey: const ValueKey(
-                  '${VrJoystickConstants.keyJoystickButtonPrefix}left_${VrJoystickConstants.actionKeyA}',
-                ),
-                firstTitle: VrJoystickConstants.actionKeyA,
-                firstSubtitle: _actionLabel(VrJoystickConstants.actionKeyA),
-                firstActive: _btnAActive,
-                firstColor: const Color(0xFF34D399),
-                onFirstDown: driving
-                    ? _selectDrivingMenu
-                    : () => setState(() => _btnAActive = true),
-                onFirstUp: () => setState(() => _btnAActive = false),
-                secondKey: const ValueKey(
-                  '${VrJoystickConstants.keyJoystickButtonPrefix}left_${VrJoystickConstants.actionKeyB}',
-                ),
-                secondTitle: VrJoystickConstants.actionKeyB,
-                secondSubtitle: _actionLabel(VrJoystickConstants.actionKeyB),
-                secondActive: _btnBActive,
-                secondColor: const Color(0xFFF87171),
-                onSecondDown: () => setState(() {
-                  if (driving) {
-                    _steering.setPaused(true);
-                    _releaseInputs();
-                  }
-                  _btnBActive = true;
+                child: Obx(() {
+                  _ui.controlsRevision.value;
+                  return yinYangPair(
+                    rect: deck.leftTopPairRect,
+                    isLeftWing: true,
+                    emphasized: lookActive && !moveActive,
+                    cradleEdge: VrYinYangCradleEdge.bottom,
+                    firstTitle: VrJoystickConstants.actionKeyX,
+                    firstSubtitle: _actionLabel(VrJoystickConstants.actionKeyX),
+                    firstActive: _btnXActive,
+                    firstColor: const Color(0xFF60A5FA),
+                    onFirstDown: () {
+                      if (driving) {
+                        _commitUi(
+                          () {
+                            _steering.setPaused(true);
+                            _releaseInputs();
+                            _surfaceEpoch++;
+                          },
+                          shell: true,
+                          driving: true,
+                          controls: true,
+                        );
+                        _pulseDrivingAction(reset: true);
+                      } else {
+                        _commitUi(() => _btnXActive = true, controls: true);
+                      }
+                    },
+                    onFirstUp: () =>
+                        _commitUi(() => _btnXActive = false, controls: true),
+                    secondTitle: VrJoystickConstants.actionKeyY,
+                    secondSubtitle: _actionLabel(
+                      VrJoystickConstants.actionKeyY,
+                    ),
+                    secondActive: _btnYActive,
+                    secondColor: const Color(0xFFFBBF24),
+                    onSecondDown: () =>
+                        _commitUi(() => _btnYActive = true, controls: true),
+                    onSecondUp: () =>
+                        _commitUi(() => _btnYActive = false, controls: true),
+                  );
                 }),
-                onSecondUp: () => setState(() => _btnBActive = false),
+              ),
+              Positioned.fromRect(
+                rect: deck.leftBottomPairRect,
+                child: Obx(() {
+                  _ui.controlsRevision.value;
+                  return yinYangPair(
+                    rect: deck.leftBottomPairRect,
+                    isLeftWing: true,
+                    emphasized: lookActive && !moveActive,
+                    cradleEdge: VrYinYangCradleEdge.top,
+                    firstKey: const ValueKey(
+                      '${VrJoystickConstants.keyJoystickButtonPrefix}left_${VrJoystickConstants.actionKeyA}',
+                    ),
+                    firstTitle: VrJoystickConstants.actionKeyA,
+                    firstSubtitle: _actionLabel(VrJoystickConstants.actionKeyA),
+                    firstActive: _btnAActive,
+                    firstColor: const Color(0xFF34D399),
+                    onFirstDown: driving
+                        ? _selectDrivingMenu
+                        : () => _commitUi(
+                            () => _btnAActive = true,
+                            controls: true,
+                          ),
+                    onFirstUp: () =>
+                        _commitUi(() => _btnAActive = false, controls: true),
+                    secondKey: const ValueKey(
+                      '${VrJoystickConstants.keyJoystickButtonPrefix}left_${VrJoystickConstants.actionKeyB}',
+                    ),
+                    secondTitle: VrJoystickConstants.actionKeyB,
+                    secondSubtitle: _actionLabel(
+                      VrJoystickConstants.actionKeyB,
+                    ),
+                    secondActive: _btnBActive,
+                    secondColor: const Color(0xFFF87171),
+                    onSecondDown: () => _commitUi(
+                      () {
+                        if (driving) {
+                          _steering.setPaused(true);
+                          _releaseInputs();
+                        }
+                        _btnBActive = true;
+                      },
+                      driving: driving,
+                      controls: true,
+                    ),
+                    onSecondUp: () =>
+                        _commitUi(() => _btnBActive = false, controls: true),
+                  );
+                }),
               ),
               // RIGHT DECK (1D layout): Top R -> X/Y above -> MIRAR/Láser Stick -> A/B below
-              yinYangPair(
+              Positioned.fromRect(
                 rect: deck.rightTopPairRect,
-                isLeftWing: false,
-                emphasized: moveActive && !lookActive,
-                cradleEdge: VrYinYangCradleEdge.bottom,
-                firstKey: const ValueKey(
-                  '${VrJoystickConstants.keyJoystickButtonPrefix}right_${VrJoystickConstants.actionKeyX}',
-                ),
-                firstTitle: VrJoystickConstants.actionKeyX,
-                firstSubtitle: _actionLabel(VrJoystickConstants.actionKeyX),
-                firstActive: _btnXActive,
-                firstColor: const Color(0xFF60A5FA),
-                onFirstDown: () {
-                  if (driving) {
-                    setState(() {
-                      _steering.setPaused(true);
-                      _releaseInputs();
-                      _surfaceEpoch++;
-                    });
-                    _pulseDrivingAction(reset: true);
-                  } else {
-                    setState(() => _btnXActive = true);
-                  }
-                },
-                onFirstUp: () => setState(() => _btnXActive = false),
-                secondKey: const ValueKey(
-                  '${VrJoystickConstants.keyJoystickButtonPrefix}right_${VrJoystickConstants.actionKeyY}',
-                ),
-                secondTitle: VrJoystickConstants.actionKeyY,
-                secondSubtitle: _actionLabel(VrJoystickConstants.actionKeyY),
-                secondActive: _btnYActive,
-                secondColor: const Color(0xFFFBBF24),
-                onSecondDown: () => setState(() => _btnYActive = true),
-                onSecondUp: () => setState(() => _btnYActive = false),
-              ),
-              yinYangPair(
-                rect: deck.rightBottomPairRect,
-                isLeftWing: false,
-                emphasized: moveActive && !lookActive,
-                cradleEdge: VrYinYangCradleEdge.top,
-                firstTitle: VrJoystickConstants.actionKeyA,
-                firstSubtitle: _actionLabel(VrJoystickConstants.actionKeyA),
-                firstActive: _btnAActive,
-                firstColor: const Color(0xFF34D399),
-                onFirstDown: driving
-                    ? _selectDrivingMenu
-                    : () => setState(() => _btnAActive = true),
-                onFirstUp: () => setState(() => _btnAActive = false),
-                secondTitle: VrJoystickConstants.actionKeyB,
-                secondSubtitle: _actionLabel(VrJoystickConstants.actionKeyB),
-                secondActive: _btnBActive,
-                secondColor: const Color(0xFFF87171),
-                onSecondDown: () => setState(() {
-                  if (driving) {
-                    _steering.setPaused(true);
-                    _releaseInputs();
-                  }
-                  _btnBActive = true;
+                child: Obx(() {
+                  _ui.controlsRevision.value;
+                  return yinYangPair(
+                    rect: deck.rightTopPairRect,
+                    isLeftWing: false,
+                    emphasized: moveActive && !lookActive,
+                    cradleEdge: VrYinYangCradleEdge.bottom,
+                    firstKey: const ValueKey(
+                      '${VrJoystickConstants.keyJoystickButtonPrefix}right_${VrJoystickConstants.actionKeyX}',
+                    ),
+                    firstTitle: VrJoystickConstants.actionKeyX,
+                    firstSubtitle: _actionLabel(VrJoystickConstants.actionKeyX),
+                    firstActive: _btnXActive,
+                    firstColor: const Color(0xFF60A5FA),
+                    onFirstDown: () {
+                      if (driving) {
+                        _commitUi(
+                          () {
+                            _steering.setPaused(true);
+                            _releaseInputs();
+                            _surfaceEpoch++;
+                          },
+                          shell: true,
+                          driving: true,
+                          controls: true,
+                        );
+                        _pulseDrivingAction(reset: true);
+                      } else {
+                        _commitUi(() => _btnXActive = true, controls: true);
+                      }
+                    },
+                    onFirstUp: () =>
+                        _commitUi(() => _btnXActive = false, controls: true),
+                    secondKey: const ValueKey(
+                      '${VrJoystickConstants.keyJoystickButtonPrefix}right_${VrJoystickConstants.actionKeyY}',
+                    ),
+                    secondTitle: VrJoystickConstants.actionKeyY,
+                    secondSubtitle: _actionLabel(
+                      VrJoystickConstants.actionKeyY,
+                    ),
+                    secondActive: _btnYActive,
+                    secondColor: const Color(0xFFFBBF24),
+                    onSecondDown: () =>
+                        _commitUi(() => _btnYActive = true, controls: true),
+                    onSecondUp: () =>
+                        _commitUi(() => _btnYActive = false, controls: true),
+                  );
                 }),
-                onSecondUp: () => setState(() => _btnBActive = false),
+              ),
+              Positioned.fromRect(
+                rect: deck.rightBottomPairRect,
+                child: Obx(() {
+                  _ui.controlsRevision.value;
+                  return yinYangPair(
+                    rect: deck.rightBottomPairRect,
+                    isLeftWing: false,
+                    emphasized: moveActive && !lookActive,
+                    cradleEdge: VrYinYangCradleEdge.top,
+                    firstTitle: VrJoystickConstants.actionKeyA,
+                    firstSubtitle: _actionLabel(VrJoystickConstants.actionKeyA),
+                    firstActive: _btnAActive,
+                    firstColor: const Color(0xFF34D399),
+                    onFirstDown: driving
+                        ? _selectDrivingMenu
+                        : () => _commitUi(
+                            () => _btnAActive = true,
+                            controls: true,
+                          ),
+                    onFirstUp: () =>
+                        _commitUi(() => _btnAActive = false, controls: true),
+                    secondTitle: VrJoystickConstants.actionKeyB,
+                    secondSubtitle: _actionLabel(
+                      VrJoystickConstants.actionKeyB,
+                    ),
+                    secondActive: _btnBActive,
+                    secondColor: const Color(0xFFF87171),
+                    onSecondDown: () => _commitUi(
+                      () {
+                        if (driving) {
+                          _steering.setPaused(true);
+                          _releaseInputs();
+                        }
+                        _btnBActive = true;
+                      },
+                      driving: driving,
+                      controls: true,
+                    ),
+                    onSecondUp: () =>
+                        _commitUi(() => _btnBActive = false, controls: true),
+                  );
+                }),
               ),
               // BIG EQUAL-SIZED LEFT (MOVER) & RIGHT (MIRAR / LASER) STICKS
               stick(deck.leftStickRect, true),
               if (_rightLaser)
                 Positioned.fromRect(
                   rect: deck.rightStickRect,
-                  child: ClipOval(child: _buildLaserSlidePad()),
+                  child: ClipOval(
+                    child: Obx(() {
+                      _ui.laserRevision.value;
+                      return _buildLaserSlidePad();
+                    }),
+                  ),
                 )
               else
                 stick(deck.rightStickRect, false),
@@ -5802,50 +6031,77 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                 width: deck.centerPanel.width - 12,
                 top: 0,
                 height: math.max(20.0, deck.recenterRect.top - 4),
-                child: _buildJoystickChrome(),
+                child: Obx(() {
+                  _ui.connectionRevision.value;
+                  _ui.settingsRevision.value;
+                  return _buildJoystickChrome();
+                }),
               ),
               Positioned.fromRect(
                 rect: deck.recenterRect,
-                child: _buildButton(
-                  key: const ValueKey(VrJoystickConstants.keyJoystickRecenter),
-                  title: driving
-                      ? VrJoystickTranslationConstants.drivingCenterWheelTitle
-                      : VrJoystickTranslationConstants.joystickRecenterTitle,
-                  subtitle: driving
-                      ? VrJoystickTranslationConstants
-                            .drivingCenterWheelLongSubtitle
-                      : VrJoystickTranslationConstants.joystickRecenterSubtitle,
-                  icon: Icons.filter_center_focus_rounded,
-                  isActive: _recenterTriggered,
-                  colors: const [Color(0xFFE17815), Color(0xFFB43A77)],
-                  onDown: driving ? _centerSteering : _recenterController,
-                  onUp: () {},
-                ),
+                child: Obx(() {
+                  _ui.controlsRevision.value;
+                  return _buildButton(
+                    key: const ValueKey(
+                      VrJoystickConstants.keyJoystickRecenter,
+                    ),
+                    title: driving
+                        ? VrJoystickTranslationConstants.drivingCenterWheelTitle
+                        : VrJoystickTranslationConstants.joystickRecenterTitle,
+                    subtitle: driving
+                        ? VrJoystickTranslationConstants
+                              .drivingCenterWheelLongSubtitle
+                        : VrJoystickTranslationConstants
+                              .joystickRecenterSubtitle,
+                    icon: Icons.filter_center_focus_rounded,
+                    isActive: _recenterTriggered,
+                    colors: const [Color(0xFFE17815), Color(0xFFB43A77)],
+                    onDown: driving ? _centerSteering : _recenterController,
+                    onUp: () {},
+                  );
+                }),
               ),
               Positioned.fromRect(
                 rect: deck.previewPanel,
-                child: _buildJoystickCenter(
-                  buttonHeight: math.max(40, deck.recenterRect.height),
-                  buttonGap: deck.previewPanel.top - deck.recenterRect.bottom,
-                ),
+                child: Obx(() {
+                  _ui.connectionRevision.value;
+                  _ui.settingsRevision.value;
+                  return _buildJoystickCenter(
+                    buttonHeight: math.max(40, deck.recenterRect.height),
+                    buttonGap: deck.previewPanel.top - deck.recenterRect.bottom,
+                  );
+                }),
               ),
               Positioned(
                 left: deck.centerPanel.left + 6,
                 right: constraints.maxWidth - deck.centerPanel.right + 6,
                 bottom: 0,
                 height: deck.footerHeight,
-                child: driving ? _buildDrivingStatus() : _buildJoystickStatus(),
+                child: Obx(() {
+                  _ui.connectionRevision.value;
+                  _ui.controlsRevision.value;
+                  _ui.drivingRevision.value;
+                  _ui.settingsRevision.value;
+                  return driving
+                      ? _buildDrivingStatus()
+                      : _buildJoystickStatus();
+                }),
               ),
-              if (_canControlPassthrough &&
-                  _pendingPassthroughMix == null &&
-                  (_passthroughGesture.isGestureActive ||
-                      _reportedPassthroughMix > .01))
-                Positioned.fill(
-                  child: IgnorePointer(
-                    key: const ValueKey(
-                      VrJoystickConstants.keyPassthroughCurtainOverlay,
-                    ),
-                    child: CustomPaint(
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Obx(() {
+                    _ui.passthroughRevision.value;
+                    _ui.connectionRevision.value;
+                    if (!_canControlPassthrough ||
+                        _pendingPassthroughMix != null ||
+                        (!_passthroughGesture.isGestureActive &&
+                            _reportedPassthroughMix <= .01)) {
+                      return const SizedBox.shrink();
+                    }
+                    return CustomPaint(
+                      key: const ValueKey(
+                        VrJoystickConstants.keyPassthroughCurtainOverlay,
+                      ),
                       painter: VrPassthroughCurtainOverlayPainter(
                         mode: _passthroughGesture.mode,
                         passthroughMix: _reportedPassthroughMix,
@@ -5853,9 +6109,10 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                         leftThumbNormX: _passthroughGesture.leftThumbNormX,
                         rightThumbNormX: _passthroughGesture.rightThumbNormX,
                       ),
-                    ),
-                  ),
+                    );
+                  }),
                 ),
+              ),
             ],
           ),
         );
@@ -6472,13 +6729,13 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           if (!_acceptsSurfaceInput(surfaceEpoch)) return;
           if (_laserSlidePointer != null) return;
           _laserSlidePointer = event.pointer;
-          setState(() => _isLaserSlideActive = true);
+          _commitUi(() => _isLaserSlideActive = true, laser: true);
           if (_hapticsEnabled) HapticFeedback.selectionClick();
           handleTouch(event.localPosition);
           _gripHoldTimer?.cancel();
           _gripHoldTimer = Timer(const Duration(milliseconds: 280), () {
             if (_acceptsSurfaceInput(surfaceEpoch) && _isLaserSlideActive) {
-              setState(() => _btnGripActive = true);
+              _commitUi(() => _btnGripActive = true, controls: true, laser: true);
               if (_hapticsEnabled) HapticFeedback.heavyImpact();
               _sendState();
             }
@@ -6498,11 +6755,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           _gripHoldTimer?.cancel();
           _gripHoldTimer = null;
           final hadGrip = _btnGripActive;
-          setState(() {
+          _commitUi(() {
             _isLaserSlideActive = false;
             _btnGripActive = false;
             _angularVelocity.setZero();
-          });
+          }, controls: true, laser: true);
           if (hadGrip && _hapticsEnabled) {
             HapticFeedback.mediumImpact();
           } else if (_hapticsEnabled) {
@@ -6795,7 +7052,10 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           children: [
             ValueListenableBuilder<int>(
               valueListenable: _laserAimViewRevision,
-              builder: (context, _, _) {
+              builder: (context, _, _) => Obx(() {
+                _ui.laserRevision.value;
+                _ui.wordsphereRevision.value;
+                _ui.settingsRevision.value;
                 final yawDeg = _laserYaw * (180.0 / math.pi);
                 final pitchDeg = _laserPitch * (180.0 / math.pi);
                 return VrLaserPointingView(
@@ -6819,18 +7079,23 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                   onReturnToJoystick: () =>
                       _selectMode(RemoteControllerMode.joystick),
                 );
-              },
+              }),
             ),
-            if (_wordsphereSearchSheetVisible)
-              Positioned.fill(
-                child: VrWordsphereSearchSheet(
+            Positioned.fill(
+              child: Obx(() {
+                _ui.wordsphereRevision.value;
+                if (!_wordsphereSearchSheetVisible) {
+                  return const SizedBox.shrink();
+                }
+                return VrWordsphereSearchSheet(
                   wordsphereController: _wordsphereController,
                   textController: _wordsphereTextController,
                   onQueryChanged: _onWordsphereQueryChanged,
                   onSubmitted: _submitWordsphereSearch,
                   onClose: _closeWordsphereSearchSheet,
-                ),
-              ),
+                );
+              }),
+            ),
           ],
         );
       },
@@ -6936,7 +7201,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         : const Color(0xFF7DD3FC);
     return GestureDetector(
       key: const ValueKey('controller_link_advisory_banner'),
-      onTap: () => setState(() => _dismissedAdvisoryCode = advisory.code),
+      onTap: () => _commitUi(() => _dismissedAdvisoryCode = advisory.code, connection: true),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(

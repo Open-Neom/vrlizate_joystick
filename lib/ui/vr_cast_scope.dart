@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:sint/sint.dart';
 import 'package:vrlizate_cast/vrlizate_cast.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrScopedProvider;
 
 import '../domain/services/vr_remote_controller_service.dart';
 
@@ -153,16 +154,18 @@ class VrAppCast {
   }
 }
 
-class VrCastScope extends InheritedWidget {
-  const VrCastScope({super.key, required this.cast, required super.child});
+class VrCastScope extends StatelessWidget {
+  const VrCastScope({super.key, required this.cast, required this.child});
 
   final VrAppCast cast;
+  final Widget child;
 
   static VrAppCast? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<VrCastScope>()?.cast;
+      VrScopedProvider.maybeOf<VrAppCast>(context);
 
   @override
-  bool updateShouldNotify(VrCastScope oldWidget) => cast != oldWidget.cast;
+  Widget build(BuildContext context) =>
+      VrScopedProvider<VrAppCast>(value: cast, child: child);
 }
 
 /// Only immersive routes register a source. Account, pairing and other modal
