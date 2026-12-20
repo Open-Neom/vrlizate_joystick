@@ -1014,8 +1014,12 @@ class VrMiniControllerMapper {
     required VrGamepadDriver? driver,
   }) {
     final cfg = config;
-    final dt = event.dtSeconds.clamp(0.0, 0.05);
-    if (dt <= 0.0) return false;
+    final dt = event.dtSeconds;
+    if (!dt.isFinite ||
+        dt <= 0.0 ||
+        dt > VrKs31StandardSpec.maxGyroBatchSeconds) {
+      return false;
+    }
 
     // Dual-Hand Split controllers (LinYuvo KS31 / KS42 / KS52 / Joy-Con L+R):
     // ALWAYS fuse BOTH Left & Right 6-axis IMUs (Gyro + Accelerometer) into

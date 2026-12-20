@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../utils/enums/vr_hardware_controller_kind.dart';
+import '../models/vr_ks31_controller_standard.dart' show VrKs31StandardSpec;
 import '../models/vr_verified_controller_profile.dart';
 import 'vr_ks31_gesture_detector.dart';
 import 'vr_mini_controller_settings.dart';
@@ -312,7 +313,7 @@ class VrRawHardwareControllerEvent {
   /// True when the native IMU stream also reported a valid accelerometer sample.
   final bool hasAccel;
 
-  /// Integration step in seconds since the prior gyroscope sample.
+  /// Integration step in seconds since the prior gyroscope batch.
   final double dtSeconds;
 
   /// Relative Air Mouse / 3DoF HID mouse movement deltas.
@@ -390,6 +391,10 @@ class VrRawHardwareControllerEvent {
     }
 
     if (type == 'gyro') {
+      final dt = raw['dt'];
+      if (dt is! num || !dt.isFinite || dt <= 0 || dt > VrKs31StandardSpec.maxGyroBatchSeconds) {
+        return null;
+      }
       return VrRawHardwareControllerEvent.gyro(
         deviceId: deviceId,
         deviceName: deviceName,
@@ -403,7 +408,7 @@ class VrRawHardwareControllerEvent {
         accelY: readDouble('ay', -80.0, 80.0),
         accelZ: readDouble('az', -80.0, 80.0),
         hasAccel: raw['hasAccel'] == true,
-        dtSeconds: readDouble('dt', 0.0, 0.1),
+        dtSeconds: dt.toDouble(),
       );
     }
 

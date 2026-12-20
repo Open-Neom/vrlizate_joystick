@@ -19,7 +19,15 @@ class _SingleHandImuFilter {
   double _gY = 1.0;
   double _gZ = 0.0;
   double _accelMagnitudeG = 1.0;
-  bool imuActive = false;
+  DateTime? lastSampleAt;
+
+  bool isActiveAt(DateTime now) {
+    final last = lastSampleAt;
+    if (last == null) return false;
+    final age = now.difference(last);
+    return !age.isNegative && age <= VrDualHandImuFusion.imuFreshnessWindow;
+  }
+
   bool hasAccelerometer = false;
   int sampleCount = 0;
 
@@ -34,15 +42,14 @@ class _SingleHandImuFilter {
     required double gyroY,
     required double gyroZ,
     required double dtSeconds,
+    required DateTime receivedAt,
     double accelX = 0.0,
     double accelY = 0.0,
     double accelZ = 0.0,
     bool hasAccel = false,
   }) {
-    final dt = dtSeconds.clamp(0.0, 0.05);
-    if (dt <= 0.0) return;
-
-    imuActive = true;
+    final dt = dtSeconds;
+    lastSampleAt = receivedAt;
     sampleCount++;
 
     // Update smoothed unit gravity-up vector when accelerometer magnitude is
@@ -66,9 +73,12 @@ class _SingleHandImuFilter {
           _gY = ny;
           _gZ = nz;
         } else {
-          final sx = _gravitySmoothAlpha * _gX + (1.0 - _gravitySmoothAlpha) * nx;
-          final sy = _gravitySmoothAlpha * _gY + (1.0 - _gravitySmoothAlpha) * ny;
-          final sz = _gravitySmoothAlpha * _gZ + (1.0 - _gravitySmoothAlpha) * nz;
+          final sx =
+              _gravitySmoothAlpha * _gX + (1.0 - _gravitySmoothAlpha) * nx;
+          final sy =
+              _gravitySmoothAlpha * _gY + (1.0 - _gravitySmoothAlpha) * ny;
+          final sz =
+              _gravitySmoothAlpha * _gZ + (1.0 - _gravitySmoothAlpha) * nz;
           final sn = math.sqrt(sx * sx + sy * sy + sz * sz);
           if (sn > 1e-4) {
             _gX = sx / sn;
@@ -149,7 +159,7 @@ class _SingleHandImuFilter {
     _gY = 1.0;
     _gZ = 0.0;
     _accelMagnitudeG = 1.0;
-    imuActive = false;
+    lastSampleAt = null;
     hasAccelerometer = false;
     sampleCount = 0;
   }
@@ -217,7 +227,9 @@ class VrDualHandImuFusion {
     double initialSpanMeters = VrKs31StandardSpec.defaultRestingSpanMeters,
   }) : _clock = clock ?? DateTime.now,
        _calibratedSpanMeters = initialSpanMeters.clamp(0.14, 0.85),
-       _fusedDistanceMeters = initialSpanMeters.clamp(0.14, 0.85);
+       _bioDistance = initialSpanMeters.clamp(0.14, 0.85) {
+    _updatePositions();
+  }
 
   final DateTime Function() _clock;
   final _SingleHandImuFilter _left = _SingleHandImuFilter(
@@ -228,9 +240,10 @@ class VrDualHandImuFusion {
   );
 
   double _calibratedSpanMeters;
-  double _fusedDistanceMeters;
-  VrControllerDistanceSource _distanceSource =
-      VrControllerDistanceSource.calibratedDefault;
+  double _bioDistance;
+  late vm.Vector3 _leftPosition;
+  late vm.Vector3 _rightPosition;
+  double _filteredOpticalDistance = 0.0;
 
   // Latest optical RGB ring measurement (from visor rear camera)
   double? _opticalDistanceMeters;
@@ -243,12 +256,18 @@ class VrDualHandImuFusion {
   /// pure biomechanical Dual-IMU estimation.
   static const Duration opticalFreshnessWindow = Duration(milliseconds: 450);
 
+  // Allow two missed 100 ms gravity heartbeats before dropping the hand.
+  static const Duration imuFreshnessWindow = Duration(milliseconds: 250);
+
   double get calibratedRestingSpanMeters => _calibratedSpanMeters;
-  double get interControllerDistanceMeters => _fusedDistanceMeters;
-  VrControllerDistanceSource get distanceSource => _distanceSource;
-  bool get leftImuActive => _left.imuActive;
-  bool get rightImuActive => _right.imuActive;
-  bool get hasDualImu => _left.imuActive && _right.imuActive;
+  double get interControllerDistanceMeters => _distanceFor(distanceSource);
+  VrControllerDistanceSource get distanceSource => _sourceAt(_clock());
+  bool get leftImuActive => _left.isActiveAt(_clock());
+  bool get rightImuActive => _right.isActiveAt(_clock());
+  bool get hasDualImu {
+    final now = _clock();
+    return _left.isActiveAt(now) && _right.isActiveAt(now);
+  }
 
   /// Ingests one 6-axis IMU sample from either the Left or Right KS31 half.
   void ingestSample({
@@ -262,8 +281,19 @@ class VrDualHandImuFusion {
     double accelZ = 0.0,
     bool hasAccel = false,
   }) {
+    if (hand == VrControllerHand.none ||
+        !dtSeconds.isFinite ||
+        dtSeconds <= 0 ||
+        dtSeconds > VrKs31StandardSpec.maxGyroBatchSeconds ||
+        !gyroX.isFinite ||
+        !gyroY.isFinite ||
+        !gyroZ.isFinite) {
+      return;
+    }
+    final now = _clock();
     final target = hand == VrControllerHand.left ? _left : _right;
     target.ingest(
+      receivedAt: now,
       gyroX: gyroX,
       gyroY: gyroY,
       gyroZ: gyroZ,
@@ -273,7 +303,7 @@ class VrDualHandImuFusion {
       accelZ: accelZ,
       hasAccel: hasAccel,
     );
-    _recomputeDistance();
+    _updatePositions(hand: hand);
   }
 
   /// Applies an optical measurement produced by tracking both illuminated KS31
@@ -290,19 +320,29 @@ class VrDualHandImuFusion {
     final clampedConf = confidence.clamp(0.0, 1.0);
     if (clampedConf < 0.20) return;
 
+    final now = _clock();
+    final captured = timestamp ?? now;
+    final age = now.difference(captured);
+    if (age.isNegative ||
+        age > opticalFreshnessWindow ||
+        (_opticalTimestamp != null && captured.isBefore(_opticalTimestamp!))) {
+      return;
+    }
+    final prev = _distanceFor(_sourceAt(now));
+    final blend = 0.25 + 0.55 * clampedConf;
+    _filteredOpticalDistance = prev + (clampedDist - prev) * blend;
     _opticalDistanceMeters = clampedDist;
     _opticalLeftPos = leftPositionMeters?.clone();
     _opticalRightPos = rightPositionMeters?.clone();
     _opticalConfidence = clampedConf;
-    _opticalTimestamp = timestamp ?? _clock();
-    _recomputeDistance();
+    _opticalTimestamp = captured;
   }
 
   /// Recenters both hands' yaw and pitch references (`R3` button).
   void recenter() {
     _left.recenter();
     _right.recenter();
-    _recomputeDistance();
+    _updatePositions();
   }
 
   /// Recenters only [hand]'s yaw and pitch zero-offsets (preserving barrel roll
@@ -314,21 +354,21 @@ class VrDualHandImuFusion {
     } else if (hand == VrControllerHand.right) {
       _right.recenter();
     }
-    _recomputeDistance();
+    _updatePositions();
   }
 
   /// Calibrates the user's natural shoulder/resting inter-controller separation
   /// (`L3 + R3` chord). Uses live optical RGB ring distance when available;
   /// otherwise resets to the ergonomic default (`34 cm`) and recenters IMUs.
   double calibrateSpanFromCurrentPose() {
-    if (_isOpticalFresh() && _opticalDistanceMeters != null) {
+    if (_isOpticalFresh(_clock())) {
       _calibratedSpanMeters = _opticalDistanceMeters!.clamp(0.14, 0.85);
     } else {
       _calibratedSpanMeters = VrKs31StandardSpec.defaultRestingSpanMeters;
     }
     _left.recenter();
     _right.recenter();
-    _recomputeDistance();
+    _updatePositions();
     return _calibratedSpanMeters;
   }
 
@@ -342,9 +382,13 @@ class VrDualHandImuFusion {
     bool invertX = false,
     bool invertY = false,
   }) {
-    final src = (hand == VrControllerHand.left && _left.imuActive)
+    final now = _clock();
+    final left = _left.isActiveAt(now);
+    final right = _right.isActiveAt(now);
+    if (!left && !right) return (laserX: 0.0, laserY: 0.0);
+    final src = (hand == VrControllerHand.left && left) || !right
         ? _left
-        : (_right.imuActive ? _right : _left);
+        : _right;
     final dxSign = invertX ? -1.0 : 1.0;
     final dySign = invertY ? -1.0 : 1.0;
     final lx = (src.relativeYawRad * sensitivity * dxSign).clamp(
@@ -374,15 +418,17 @@ class VrDualHandImuFusion {
     VrKs31Button? lastButton,
     VrKs31Action? lastAction,
   }) {
-    _recomputeDistance();
-    final halfSpan = _calibratedSpanMeters * 0.5;
-    final freshOptical = _isOpticalFresh();
-    final leftPos = (freshOptical && _opticalLeftPos != null)
-        ? _opticalLeftPos!.clone()
-        : _left.estimateHeadRelativePosition(halfShoulderSpanMeters: halfSpan);
-    final rightPos = (freshOptical && _opticalRightPos != null)
-        ? _opticalRightPos!.clone()
-        : _right.estimateHeadRelativePosition(halfShoulderSpanMeters: halfSpan);
+    final now = _clock();
+    final source = _sourceAt(now);
+    final freshOptical =
+        source == VrControllerDistanceSource.opticalRgbRing ||
+        source == VrControllerDistanceSource.fused;
+    final leftPos = freshOptical
+        ? _opticalLeftPos ?? _leftPosition
+        : _leftPosition;
+    final rightPos = freshOptical
+        ? _opticalRightPos ?? _rightPosition
+        : _rightPosition;
 
     return VrDualHandSpatialState(
       leftHand: VrHandPose6Dof(
@@ -391,10 +437,11 @@ class VrDualHandImuFusion {
         pitchRad: _left.relativePitchRad,
         yawRad: _left.relativeYawRad,
         rollRad: _left.rollRad,
-        headRelativePositionMeters: leftPos,
+        headRelativePositionMeters: leftPos.clone(),
         gravityVector: _left.gravityVector,
         accelMagnitudeG: _left.accelMagnitudeG,
-        imuActive: _left.imuActive,
+        imuActive: _left.isActiveAt(now),
+        lastSampleAt: _left.lastSampleAt,
         hasAccelerometer: _left.hasAccelerometer,
         sampleCount: _left.sampleCount,
       ),
@@ -404,16 +451,17 @@ class VrDualHandImuFusion {
         pitchRad: _right.relativePitchRad,
         yawRad: _right.relativeYawRad,
         rollRad: _right.rollRad,
-        headRelativePositionMeters: rightPos,
+        headRelativePositionMeters: rightPos.clone(),
         gravityVector: _right.gravityVector,
         accelMagnitudeG: _right.accelMagnitudeG,
-        imuActive: _right.imuActive,
+        imuActive: _right.isActiveAt(now),
+        lastSampleAt: _right.lastSampleAt,
         hasAccelerometer: _right.hasAccelerometer,
         sampleCount: _right.sampleCount,
       ),
-      interControllerDistanceMeters: _fusedDistanceMeters,
+      interControllerDistanceMeters: _distanceFor(source),
       calibratedRestingSpanMeters: _calibratedSpanMeters,
-      distanceSource: _distanceSource,
+      distanceSource: source,
       opticalConfidence: freshOptical ? _opticalConfidence : 0.0,
       laserActive: laserActive,
       laserHeld: laserHeld,
@@ -439,51 +487,52 @@ class VrDualHandImuFusion {
     _opticalRightPos = null;
     _opticalConfidence = 0.0;
     _opticalTimestamp = null;
-    _fusedDistanceMeters = _calibratedSpanMeters;
-    _distanceSource = VrControllerDistanceSource.calibratedDefault;
+    _filteredOpticalDistance = 0.0;
+    _updatePositions();
   }
 
-  bool _isOpticalFresh() {
+  bool _isOpticalFresh(DateTime now) {
     final ts = _opticalTimestamp;
-    if (ts == null || _opticalDistanceMeters == null) return false;
-    final age = _clock().difference(ts);
+    if (ts == null) return false;
+    final age = now.difference(ts);
     return !age.isNegative && age <= opticalFreshnessWindow;
   }
 
-  void _recomputeDistance() {
-    final halfSpan = _calibratedSpanMeters * 0.5;
-    final leftPos = _left.estimateHeadRelativePosition(
-      halfShoulderSpanMeters: halfSpan,
-    );
-    final rightPos = _right.estimateHeadRelativePosition(
-      halfShoulderSpanMeters: halfSpan,
-    );
-    final bioDistance = leftPos.distanceTo(rightPos).clamp(0.06, 1.40);
-
-    if (_isOpticalFresh() && _opticalDistanceMeters != null) {
-      final opticalDist = _opticalDistanceMeters!;
-      final conf = _opticalConfidence;
-      final blend = (0.25 + 0.55 * conf).clamp(0.25, 0.85);
-      _fusedDistanceMeters =
-          (_fusedDistanceMeters * (1.0 - blend) + opticalDist * blend).clamp(
-            0.05,
-            1.60,
-          );
-      _distanceSource = conf >= 0.65
+  VrControllerDistanceSource _sourceAt(DateTime now) {
+    if (_isOpticalFresh(now)) {
+      return _opticalConfidence >= 0.65
           ? VrControllerDistanceSource.opticalRgbRing
           : VrControllerDistanceSource.fused;
-      return;
     }
+    return _left.isActiveAt(now) || _right.isActiveAt(now)
+        ? VrControllerDistanceSource.biomechanical
+        : VrControllerDistanceSource.calibratedDefault;
+  }
 
-    if (_left.imuActive || _right.imuActive) {
-      // Smooth exponential filter prevents jumps when transitioning from
-      // optical camera lock back to biomechanical Dual-IMU tracking.
-      _fusedDistanceMeters = (_fusedDistanceMeters * 0.7 + bioDistance * 0.3)
-          .clamp(0.06, 1.40);
-      _distanceSource = VrControllerDistanceSource.biomechanical;
-    } else {
-      _fusedDistanceMeters = _calibratedSpanMeters;
-      _distanceSource = VrControllerDistanceSource.calibratedDefault;
+  double _distanceFor(VrControllerDistanceSource source) => switch (source) {
+    VrControllerDistanceSource.calibratedDefault => _calibratedSpanMeters,
+    VrControllerDistanceSource.biomechanical => _bioDistance,
+    VrControllerDistanceSource.opticalRgbRing ||
+    VrControllerDistanceSource.fused => _filteredOpticalDistance,
+  };
+
+  // Smooth once per IMU batch, independently from camera and render frequency.
+  // Recenter and calibration explicitly replace both cached positions.
+  void _updatePositions({VrControllerHand? hand}) {
+    final halfSpan = _calibratedSpanMeters * 0.5;
+    if (hand != VrControllerHand.right) {
+      _leftPosition = _left.estimateHeadRelativePosition(
+        halfShoulderSpanMeters: halfSpan,
+      );
     }
+    if (hand != VrControllerHand.left) {
+      _rightPosition = _right.estimateHeadRelativePosition(
+        halfShoulderSpanMeters: halfSpan,
+      );
+    }
+    final distance = _leftPosition.distanceTo(_rightPosition).clamp(0.06, 1.40);
+    _bioDistance = hand == null
+        ? distance
+        : _bioDistance * 0.7 + distance * 0.3;
   }
 }

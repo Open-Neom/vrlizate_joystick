@@ -140,6 +140,9 @@ abstract final class VrKs31StandardSpec {
   /// Default ergonomic resting separation between both hands (`34 cm`).
   static const double defaultRestingSpanMeters = 0.34;
 
+  /// A steady 100 ms batch can finish up to one 50 ms sensor interval later.
+  static const double maxGyroBatchSeconds = 0.15;
+
   /// Double-tap window on `ZR` to toggle 3DoF laser latch ON/OFF.
   static const Duration laserLatchDoubleTapWindow = Duration(milliseconds: 320);
 
@@ -343,6 +346,7 @@ class VrHandPose6Dof {
     vm.Vector3? gravityVector,
     this.accelMagnitudeG = 1.0,
     this.imuActive = false,
+    this.lastSampleAt,
     this.hasAccelerometer = false,
     this.sampleCount = 0,
   }) : orientation = orientation ?? vm.Quaternion.identity(),
@@ -372,6 +376,8 @@ class VrHandPose6Dof {
   /// Latest measured accelerometer magnitude in earth gravities (`1.0 G` at rest).
   final double accelMagnitudeG;
 
+  /// Local receipt time of this hand's last valid IMU sample, never a poll.
+  final DateTime? lastSampleAt;
   final bool imuActive;
   final bool hasAccelerometer;
   final int sampleCount;
