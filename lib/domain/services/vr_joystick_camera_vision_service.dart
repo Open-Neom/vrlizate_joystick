@@ -345,13 +345,17 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     _enableHardwareCameraStream = true;
     if (preferFrontCamera) {
       _autoMultiplexLenses = false;
-      _activeRole = VrJoystickConstants.cameraRoleFront;
+      // Changing the role string before switching a running detector would
+      // mislabel a rear stream as a front camera.
+      if (_handDetectionEnabled) {
+        await switchLens(VrJoystickConstants.cameraRoleFront);
+        if (_activeRole != VrJoystickConstants.cameraRoleFront) return false;
+      } else {
+        _activeRole = VrJoystickConstants.cameraRoleFront;
+      }
     }
     await setHandDetectionEnabled(true);
     await start();
-    if (preferFrontCamera && isCameraStreaming) {
-      await switchLens(VrJoystickConstants.cameraRoleFront);
-    }
     if (!_disposed) notifyListeners();
     return isCameraStreaming && _handDetectionEnabled;
   }
@@ -360,11 +364,13 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   /// body detection isn't actively using it.
   Future<void> disableHandsSensing() async {
     if (_disposed) return;
-    await setHandDetectionEnabled(false);
     if (!_bodyDetectionEnabled) {
       _enableHardwareCameraStream = false;
+      // Stop before resetting the mode, so the lens is not opened again
+      // briefly for low-rate preview on the way out.
       await stop();
     }
+    await setHandDetectionEnabled(false);
     if (!_disposed) notifyListeners();
   }
 
@@ -380,8 +386,15 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     }
     if (_handDetectionEnabled && isCameraStreaming) return true;
     try {
+      final generation = _cameraGeneration;
       final status = await Permission.camera.status;
-      if (!status.isGranted || _disposed) return false;
+      if (!status.isGranted ||
+          _disposed ||
+          _suspended ||
+          _desktopOffloadPaused ||
+          generation != _cameraGeneration) {
+        return false;
+      }
       return await enableHandsSensing(preferFrontCamera: true);
     } catch (_) {
       return false;
@@ -389,6 +402,29 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   }
 
   bool get handDetectionEnabled => _handDetectionEnabled;
+
+  bool get isFrontHandStream =>
+      _handDetectionEnabled &&
+      !_autoMultiplexLenses &&
+      _activeRole == VrJoystickConstants.cameraRoleFront;
+
+  /// Includes an empty detection so the visor can release a lost hand.
+  /// The scheduler already paces inference. A stick tick or an optical
+  /// heuristic must not pre-empt the next result or resend a cached pose.
+  Map<String, Object?>? nextFrontHandTelemetry({int? previousCaptureUs}) {
+    if (!isFrontHandStream ||
+        _suspended ||
+        _desktopOffloadPaused ||
+        _lastMlHandSampleUs == null ||
+        _lastMlHandSampleUs == previousCaptureUs) {
+      return null;
+    }
+    final packet = buildVisionTelemetryPayload(includeMiniFrame: false);
+    return packet?[VrJoystickConstants.fieldHandSource] == 'mediapipe_21'
+        ? packet
+        : null;
+  }
+
   bool get hasFreshMlHandSample =>
       _handDetectionEnabled && _isFresh(_lastMlHandSampleUs, 750000);
   double? get handInferenceMs => _handInferenceMs;
@@ -425,6 +461,13 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   /// can verify live hand/ademán calculations being streamed to the Visor.
   String? get liveHandsStatusSummary {
     if (!_handDetectionEnabled) return null;
+    if (_desktopOffloadPaused) return 'vMudras · Dock activo';
+    if (_lastCameraError != null && !isCameraStreaming) {
+      return _lastCameraError == 'CameraAccessDenied'
+          ? 'vMudras · Sin permiso de cámara'
+          : 'vMudras · Cámara no disponible';
+    }
+    if (_handUnavailable) return 'vMudras · Detector no disponible';
     if (hasFreshMlHandSample &&
         (_mlLeftHandConfidence > 0 || _mlRightHandConfidence > 0)) {
       final parts = <String>[];
@@ -449,9 +492,9 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       final lens = _activeRole == VrJoystickConstants.cameraRoleFront
           ? 'Frontal'
           : 'Trasera';
-      return 'Manos 2D ($lens) · Buscando…';
+      return 'vMudras · $lens · Buscando…';
     }
-    return 'Manos 2D · Iniciando cámara…';
+    return 'vMudras · Iniciando cámara…';
   }
 
   void _invalidateBody(String status) {
@@ -524,7 +567,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   bool get isDesktopOffloadPaused => _desktopOffloadPaused;
 
   /// Pauses local Joystick camera capture and ML body inference while a
-  /// connected Desktop computer (`Estación Faro`) maintains high-confidence AI
+  /// connected Desktop computer (`Dock Station`) maintains high-confidence AI
   /// tracking, saving battery, CPU/GPU, and thermal budget on the controller.
   /// Automatically resumes if the PC disconnects or loses visual lock.
   Future<void> setDesktopOffloadPaused(bool paused) async {
@@ -556,9 +599,17 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     try {
       var status = await Permission.camera.status;
       if (!status.isGranted) status = await Permission.camera.request();
-      if (!status.isGranted || !_canOpen(generation)) return;
+      if (!_canOpen(generation)) return;
+      if (!status.isGranted) {
+        _lastCameraError = 'CameraAccessDenied';
+        return;
+      }
       _cameras = await availableCameras();
-      if (_cameras.isEmpty || !_canOpen(generation)) return;
+      if (!_canOpen(generation)) return;
+      if (_cameras.isEmpty) {
+        _lastCameraError = 'CameraLensUnavailable';
+        return;
+      }
       await _queueLensOpen(_activeRole, generation);
     } catch (error) {
       _lastCameraError = error is CameraException
@@ -595,8 +646,19 @@ class VrJoystickCameraVisionService extends ChangeNotifier
   /// Releases camera hardware without affecting the controller or IMU stream.
   Future<void> stop() => _stopCamera(clearIntent: true);
 
+  void _clearCameraSamples() {
+    _clearMlHands();
+    _lastRearFrameUs = null;
+    _lastFrontFrameUs = null;
+    _latestMiniFrame = null;
+    _latestMiniFrameBase64 = null;
+    _frontMiniFrame = null;
+    _rearMiniFrame = null;
+  }
+
   Future<void> _stopCamera({required bool clearIntent}) {
     if (clearIntent) _wantsCameraRunning = false;
+    _clearCameraSamples();
     _cameraGeneration++;
     _invalidateBody(_bodyDetectionEnabled ? 'waiting_for_camera' : 'disabled');
     _cameraOperation = _cameraOperation.then((_) async {
@@ -680,6 +742,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       return;
     }
     if (_activeRole == normalized && isCameraStreaming) return;
+    _clearMlHands();
     _activeRole = normalized;
     _lastLensSwitchUs = _nowMicroseconds();
     if (_cameras.isEmpty || !_wantsCameraRunning) return;
@@ -718,7 +781,13 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     final matching = _cameras.where(
       (camera) => camera.lensDirection == direction,
     );
-    if (matching.isEmpty) return;
+    if (matching.isEmpty) {
+      _lastCameraError = 'CameraLensUnavailable';
+      final old = _controller;
+      _controller = null;
+      await _releaseController(old);
+      return;
+    }
     final selected = matching.first;
     final resolution = (_bodyDetectionEnabled || _handDetectionEnabled)
         ? ResolutionPreset.medium
@@ -1031,11 +1100,12 @@ class VrJoystickCameraVisionService extends ChangeNotifier
 
   void _acceptHandResult(Map<String, dynamic> result, int capturedAtUs) {
     final status = result['status'];
-    if (status == 'thermal_backoff') {
-      _clearMlHands();
-      return;
-    }
-    if (status == 'unavailable' || result['handsStatus'] == 'hands_unavailable') {
+    final handsStatus = result['handsStatus'] ?? status;
+    // Timeouts, cancellations and native backoff also contain an empty
+    // hands list. Only successful inference proves the camera is usable.
+    if (status == 'unavailable' ||
+        status == 'thermal_backoff' ||
+        handsStatus != 'ok') {
       _handUnavailable = status == 'unavailable';
       _clearMlHands();
       return;
@@ -1627,6 +1697,8 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     bool includeMiniFrame = true,
   }) {
     if (_disposed ||
+        _suspended ||
+        _desktopOffloadPaused ||
         (!hasFreshCameraSample &&
             !ultrasonicActive &&
             !hasFreshBodySample &&
@@ -1636,7 +1708,9 @@ class VrJoystickCameraVisionService extends ChangeNotifier
     final latestRoleIsFresh = _activeRole == VrJoystickConstants.cameraRoleRear
         ? hasFreshRearCameraSample
         : hasFreshFrontCameraSample;
-    if (includeMiniFrame && latestRoleIsFresh && _latestMiniFrame != null) {
+    final sharePreview =
+        includeMiniFrame && !isFrontHandStream && latestRoleIsFresh;
+    if (sharePreview && _latestMiniFrame != null) {
       _latestMiniFrameBase64 ??= base64Encode(_latestMiniFrame!);
     }
     final metricRange = currentRangeMeters;
@@ -1730,9 +1804,7 @@ class VrJoystickCameraVisionService extends ChangeNotifier
       VrJoystickConstants.fieldVisorV: _round3(_visorV),
       VrJoystickConstants.fieldVisorWidth: _round3(_visorWidth),
       VrJoystickConstants.fieldJoystickCameraRole: _activeRole,
-      if (includeMiniFrame &&
-          latestRoleIsFresh &&
-          _latestMiniFrameBase64 != null)
+      if (sharePreview && _latestMiniFrameBase64 != null)
         VrJoystickConstants.fieldJoystickMiniFrame: _latestMiniFrameBase64,
     };
   }

@@ -192,6 +192,21 @@ class VrRemoteControllerService {
   bool get isSystemOverlayCaptured => _systemOverlayCaptured;
   RemoteControllerState get rawLatestState => _rawLatestState;
 
+  /// A fresh camera result on this link with a capture bound in the visor's
+  /// monotonic clock. An empty result is valid evidence of a running detector.
+  /// Check the source, lens, and the shorter gesture deadline separately.
+  bool get hasTimedHandFrame {
+    final captured = _lastHandLocalCaptureUs;
+    if (_disposed ||
+        _client?.isOpen != true ||
+        !_handFrameTimed ||
+        captured == null) {
+      return false;
+    }
+    final age = _nowUs - captured;
+    return age >= 0 && age <= _handFreshnessUs;
+  }
+
   /// Returns true when [link] is currently the active controller link.
   bool isLinkAttached(VrControllerLink link) => identical(_client, link);
 
@@ -882,7 +897,7 @@ class VrRemoteControllerService {
   VrDesktopBridgeState? get desktopBridgeState => _desktopBridgeState;
   Uri? get castPreviewUri => _castPreviewUri;
 
-  /// Publishes autonomous Desktop Estación Faro bridge state and offload
+  /// Publishes autonomous Desktop Dock Station bridge state and offload
   /// directives (`castOffload`, `visionOffload`, `recommendedHz`, `haptic`) to
   /// the connected Joystick smartphone over BLE or WebSocket.
   void setDesktopBridgeState(VrDesktopBridgeState? state) {
@@ -1856,6 +1871,7 @@ class VrRemoteControllerService {
   int _handFrameRevision = 0;
   int? _lastHandCaptureUs;
   int? _lastHandLocalCaptureUs;
+  bool _handFrameTimed = false;
   int Function()? _handAgeClock;
   ({int remote, int local})? _legacyHandAnchor;
   List<Object?>? _lastLegacyHandFields;
@@ -1919,6 +1935,7 @@ class VrRemoteControllerService {
   void _ingestHandFrame(Map<String, dynamic> json) {
     final now = _nowUs;
     var captured = now;
+    var timed = false;
     final framed = json.containsKey(VrJoystickConstants.fieldHandFrameUs);
     if (framed) {
       final stamp = json[VrJoystickConstants.fieldHandFrameUs];
@@ -1963,6 +1980,7 @@ class VrRemoteControllerService {
           // Floor includes the outward handshake leg, hence errs early.
           // Never shorten time already spent waiting for ML / transmission.
           captured = math.min(floor, now - age);
+          timed = true;
         }
       } else {
         // Legacy senders lack the mode echo. Only excess delay relative to
@@ -2021,6 +2039,7 @@ class VrRemoteControllerService {
       _lastLegacyHandFields = fields;
     }
     _lastHandLocalCaptureUs = captured;
+    _handFrameTimed = timed;
     // Capture the per-frame value, not the evolving latch. Queued listeners
     // must still read this frame's age even after the next one has arrived.
     final localCapture = captured;
@@ -2032,6 +2051,7 @@ class VrRemoteControllerService {
   void _invalidateHandFrame() {
     if (_lastHandLocalCaptureUs == null) return;
     _lastHandLocalCaptureUs = null;
+    _handFrameTimed = false;
     _handAgeClock = null;
     _handFrameRevision++;
     _replaceHandSnapshot(const {});

@@ -865,7 +865,7 @@ void main() {
       const bridgeState = VrDesktopBridgeState(
         revision: 1,
         stationConnected: true,
-        stationName: 'VRlizate Desktop Faro',
+        stationName: 'VRlizate Dock Station',
         castOffloadedToDesktop: true,
         visionOffloadedToDesktop: true,
         recommendedJoystickHz: 120,

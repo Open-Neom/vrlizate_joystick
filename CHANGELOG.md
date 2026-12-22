@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (Remote 2D vMudras Offload) - 2026-12-22
+
+- Stream 2D front-camera **vMudras** hand telemetry (`lM`/`rM`) from `VrJoystickCameraVisionService` / `PhoneControllerPage` without sending unnecessary camera preview thumbnails over the wire, enabling the visor to release its local camera and preserve 120 Hz rendering while retaining backward-compatible preview packet parsing.
+
 ## 1.0.0 - 2026-11-25
 
 - Redesign the 2D controller into full-screen symmetrical Yin-Yang OLED dual decks aligned to the 1D layout with oversized sticks, concave Yin-Yang button clusters, halo capture, touch-intent arbiter, double-tap Turbo/Laser, and hardened auto-reconnect.

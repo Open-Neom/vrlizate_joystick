@@ -10,7 +10,7 @@ Entrada universal para el **VRlizate SDK** (`v1.0.0`): convierte cualquier segun
 
 ## ¿Qué resuelve y cuándo usarlo?
 
-- **VR inmersivo a 2 manos con tu teléfono actual:** usa un segundo smartphone como mando horizontal **Yin-Yang OLED** (sticks progresivos, vista/láser 3DoF, háptica radial, vista previa Wi-Fi del visor y cámara de manos/vMudras).
+- **VR inmersivo a 2 manos con tu teléfono actual:** usa un segundo smartphone como mando horizontal **Yin-Yang OLED** (sticks progresivos, vista/láser 3DoF, háptica radial, vista previa Wi-Fi del visor y **offload remoto de manos/vMudras por cámara frontal** enviando telemetría `lM`/`rM` sin miniaturas de imagen para liberar la cámara del visor a 120 Hz).
 - **Mandos físicos Plug & Play:** `HardwareGamepadAdapter` detecta y fusiona automáticamente controles separables de 2 manos (`LinYuvo KS31/42/52/53`) y gamepads estándar con giroscopio de 6 ejes.
 - **Perfiles controlados por la experiencia:** cuando el usuario entra a una pista de carreras o a un emulador retro, el visor cambia la pantalla del mando automáticamente (`joystick`, `driving`, `nes`).
 - **Comodidad y accesibilidad:** giro anti-mareo *Comfort Snap-Turn*, *Flick Stick*, *Auto-Walk Lock*, remapeo de botones (`VrButtonMapping`) y sincronización del botón de Passthrough (*Breakthrough*).

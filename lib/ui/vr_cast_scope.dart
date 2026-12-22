@@ -13,7 +13,7 @@ import '../domain/services/vr_remote_controller_service.dart';
 /// Application-owned video session. Controller links only advertise its URL;
 /// they never carry frames or start a second controller transport.
 ///
-/// When a **VRlizate Desktop (Estación Faro)** computer connects, [VrAppCast]
+/// When a **VRlizate Desktop (Dock Station)** computer connects, [VrAppCast]
 /// automatically activates [host] for the PC screen while clearing the offer
 /// sent to attached Joystick smartphones so the Joystick is freed from video
 /// decoding and dedicated 100% to low-latency input.
@@ -44,7 +44,7 @@ class VrAppCast {
       isOffloadedToDesktop ? null : host.preferredViewerUri;
 
   /// Routes the live screen transmission to a detected/paired Desktop computer
-  /// (`Estación Faro`), automatically starting [host] if allowed and freeing
+  /// (`Dock Station`), automatically starting [host] if allowed and freeing
   /// attached Joystick smartphones from rendering the video preview.
   void setDesktopCastSink({
     required bool active,

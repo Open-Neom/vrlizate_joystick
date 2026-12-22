@@ -15,7 +15,7 @@ class VrVisionInferenceBudget {
        assert(targetDuty > 0 && targetDuty <= 1);
 
   /// Low-latency budget for dedicated lightweight 21-pt hand landmarking
-  /// (`RunningMode.VIDEO` + ROI tracking), matching Desktop Faro cadence
+  /// (`RunningMode.VIDEO` + ROI tracking), matching Dock Station cadence
   /// (`~20-30 Hz` when a hand is tracked, `~15 Hz` while searching).
   VrVisionInferenceBudget.handTracking({
     this.minIntervalUs = 33000,

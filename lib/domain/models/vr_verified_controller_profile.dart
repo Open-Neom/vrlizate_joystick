@@ -54,7 +54,7 @@ enum VrVerifiedControllerTier {
 }
 
 /// Verified physical dual-hand controller profiles natively supported inside
-/// `vrlizate_joystick` (standing 2-hand VR + PC «Estación Faro» 3D-VR).
+/// `vrlizate_joystick` (standing 2-hand VR + PC «Dock Station» 3D-VR).
 ///
 /// User-facing labels stay white-labeled under the **VRlizate** brand even when
 /// factory Bluetooth firmware advertises reference OEM model codes.
@@ -73,7 +73,7 @@ enum VrVerifiedControllerProfile {
     hasGyroscope: true,
     hasUsbCPerSide: true,
     batteryMahPerSide: 400,
-    recommendedForFaro3d: true,
+    recommendedForDock3d: true,
     summaryEs:
         'LinYuvo KS31-04 · 2 manos Dual-Hand · Sticks Hall Effect · Giroscopio 6 ejes · USB-C',
     pairingHintEs:
@@ -93,7 +93,7 @@ enum VrVerifiedControllerProfile {
     hasGyroscope: true,
     hasUsbCPerSide: true,
     batteryMahPerSide: 500,
-    recommendedForFaro3d: true,
+    recommendedForDock3d: true,
     summaryEs:
         'VRlizate Ergonómico · 2 manos separables · Sticks Hall Effect · Giroscopio 6 ejes · USB-C',
     pairingHintEs:
@@ -113,7 +113,7 @@ enum VrVerifiedControllerProfile {
     hasGyroscope: true,
     hasUsbCPerSide: true,
     batteryMahPerSide: 500,
-    recommendedForFaro3d: true,
+    recommendedForDock3d: true,
     summaryEs:
         'VRlizate Pro · 2 manos · Sticks y gatillos lineales Hall · Botones mecánicos · Giroscopio 6 ejes',
     pairingHintEs:
@@ -133,11 +133,11 @@ enum VrVerifiedControllerProfile {
     hasGyroscope: true,
     hasUsbCPerSide: true,
     batteryMahPerSide: 500,
-    recommendedForFaro3d: true,
+    recommendedForDock3d: true,
     summaryEs:
         'VRlizate Pro · 2 manos ergonómicas · Sticks Hall Effect · Giroscopio 6 ejes · USB-C',
     pairingHintEs:
-        'Empareja Izq y Der por Bluetooth: agarre Pro con sticks Hall Effect, giroscopio 6 ejes y 3D Faro.',
+        'Empareja Izq y Der por Bluetooth: agarre Pro con sticks Hall Effect, giroscopio 6 ejes y 3D Dock.',
   );
 
   const VrVerifiedControllerProfile({
@@ -154,7 +154,7 @@ enum VrVerifiedControllerProfile {
     required this.hasGyroscope,
     required this.hasUsbCPerSide,
     required this.batteryMahPerSide,
-    required this.recommendedForFaro3d,
+    required this.recommendedForDock3d,
     required this.summaryEs,
     required this.pairingHintEs,
   });
@@ -172,7 +172,7 @@ enum VrVerifiedControllerProfile {
   final bool hasGyroscope;
   final bool hasUsbCPerSide;
   final int batteryMahPerSide;
-  final bool recommendedForFaro3d;
+  final bool recommendedForDock3d;
   final String summaryEs;
   final String pairingHintEs;
 

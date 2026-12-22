@@ -136,6 +136,92 @@ void main() {
     },
   );
   test(
+    'front camera sends each ML capture once including absence, without pixels',
+    () async {
+      var now = 1000000;
+      final vision = VrJoystickCameraVisionService(
+        monotonicMicroseconds: () => now,
+      );
+      addTearDown(vision.dispose);
+      await vision.enableHandsSensing();
+      expect(vision.isFrontHandStream, isTrue);
+      vision.noteVisorClock(9000000);
+      vision.ingestSyntheticMiniFrame(Uint8List(24 * 18), role: 'front');
+      expect(vision.nextFrontHandTelemetry(), isNull);
+      now += 9000;
+      vision.ingestHandResultForTesting({
+        'status': 'ok',
+        'hands': [
+          {
+            'handedness': 'right',
+            'score': .98,
+            'landmarks': _nativeLandmarks(
+              cx: .7,
+              cy: .5,
+              palmSpan: .2,
+              pinchTipIdx: 8,
+            ),
+          },
+        ],
+      }, capturedAtUs: 1000000);
+      final first = vision.nextFrontHandTelemetry()!;
+      expect(first['joystickCameraRole'], 'front');
+      expect(first['handSrc'], 'mediapipe_21');
+      expect(first['rM'], isNotNull);
+      expect(first['haUs'], 9000);
+      expect(first['hcUs'], 9000000);
+      expect(first.containsKey('joystickMiniFrame'), isFalse);
+      expect(
+        vision.buildVisionTelemetryPayload()!.containsKey('joystickMiniFrame'),
+        isFalse,
+      );
+      now += 33000;
+      final stamp = first['handFrameUs'] as int;
+      expect(vision.nextFrontHandTelemetry(previousCaptureUs: stamp), isNull);
+      vision.ingestHandResultForTesting({'status': 'ok', 'hands': []});
+      final clear = vision.nextFrontHandTelemetry(previousCaptureUs: stamp)!;
+      expect(clear['handFrameUs'], now);
+      expect(clear['handSrc'], 'mediapipe_21');
+      expect(clear['rM'], isNull);
+      expect(clear['lM'], isNull);
+      await vision.setDesktopOffloadPaused(true);
+      expect(vision.liveHandsStatusSummary, contains('Dock'));
+      expect(vision.nextFrontHandTelemetry(), isNull);
+      expect(vision.hasFreshMlHandSample, isFalse);
+      await vision.setDesktopOffloadPaused(false);
+      expect(vision.isFrontHandStream, isTrue);
+      expect(vision.nextFrontHandTelemetry(), isNull);
+      now += 66000;
+      vision.ingestHandResultForTesting({'status': 'ok', 'hands': []});
+      expect(vision.nextFrontHandTelemetry(), isNotNull);
+      for (final status in [
+        'timeout',
+        'thermal_backoff',
+        'hands_unavailable',
+      ]) {
+        now += 66000;
+        vision.ingestHandResultForTesting({
+          'status': 'partial',
+          'handsStatus': status,
+          'hands': [],
+        });
+        expect(vision.nextFrontHandTelemetry(), isNull);
+        expect(vision.hasFreshMlHandSample, isFalse);
+      }
+      now += 66000;
+      vision.ingestHandResultForTesting({
+        'status': 'partial',
+        'handsStatus': 'ok',
+        'hands': [],
+      });
+      expect(vision.nextFrontHandTelemetry(), isNotNull);
+      await vision.disableHandsSensing();
+      expect(vision.handDetectionEnabled, isFalse);
+      expect(vision.buildVisionTelemetryPayload(), isNull);
+    },
+  );
+
+  test(
     'hand clock bounds inference, link and listener delay across independent epochs',
     () async {
       var host = 3000000;
@@ -192,6 +278,7 @@ void main() {
       await link.send(first);
       final old = receiver.latestState;
       expect(old.handFrameAgeUs, 100000);
+      expect(receiver.hasTimedHandFrame, isTrue);
       expect(old.rightHandPinchStrength, greaterThan(.8));
       final delayed = capture(40000);
       advance(310000);
@@ -221,8 +308,60 @@ void main() {
       );
       await link.send(unanchored);
       expect(receiver.latestState.handFrameAgeUs, greaterThanOrEqualTo(250000));
+      expect(receiver.hasTimedHandFrame, isFalse);
     },
   );
+
+  test('timed empty captures expire and never cross links', () async {
+    var now = 3000000;
+    final receiver = VrRemoteControllerService(
+      sessionToken: 'hands',
+      nowMicroseconds: () => now,
+    );
+    addTearDown(receiver.dispose);
+    final link = _CameraLink();
+    expect(receiver.attachControllerLink(link, sessionToken: 'hands'), isTrue);
+    expect(receiver.hasTimedHandFrame, isFalse);
+    Map<String, Object?> result() => {
+      'type': VrJoystickConstants.visionTelemetryMessageType,
+      'handSrc': 'mediapipe_21',
+      'joystickCameraRole': 'front',
+      'handFrameUs': now,
+      'haUs': 5000,
+      'hcUs': now - 9000,
+      'handConfidence': 0,
+      'lhC': 0,
+    };
+    await link.send({...result(), 'hcUs': now + 1});
+    expect(receiver.hasTimedHandFrame, isFalse);
+    await link.send(result());
+    expect(receiver.hasTimedHandFrame, isTrue);
+    expect(receiver.latestState.handFrameAgeUs, 9000);
+    now += 742000;
+    expect(receiver.hasTimedHandFrame, isFalse);
+    await link.send(result());
+    expect(receiver.hasTimedHandFrame, isTrue);
+    now += 10000;
+    await link.send(
+      result()
+        ..remove('hcUs')
+        ..remove('haUs'),
+    );
+    expect(receiver.hasTimedHandFrame, isFalse);
+    now += 10000;
+    await link.send(result());
+    expect(receiver.hasTimedHandFrame, isTrue);
+    final replacement = _CameraLink();
+    expect(
+      receiver.attachControllerLink(replacement, sessionToken: 'hands'),
+      isTrue,
+    );
+    expect(receiver.hasTimedHandFrame, isFalse);
+    await replacement.send(result());
+    expect(receiver.hasTimedHandFrame, isTrue);
+    await replacement.close();
+    expect(receiver.hasTimedHandFrame, isFalse);
+  });
 
   test('a slow handshake refreshes without changing controller mode', () async {
     var host = 5000000;

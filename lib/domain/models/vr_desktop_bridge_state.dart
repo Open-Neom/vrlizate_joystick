@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 /// State and autonomous directives shared by a connected **VRlizate Desktop**
-/// computer (`Estación Faro`) with the Joystick smartphone via the Visor bridge
+/// computer (`Dock Station`) with the Joystick smartphone via the Visor bridge
 /// (or direct LAN link).
 ///
 /// Allows the computer to:

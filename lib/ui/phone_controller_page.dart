@@ -91,7 +91,7 @@ class PhoneControllerPage extends StatefulWidget {
   final bool allowWifiConnection;
 
   /// Marks an external [linkConnector] as a Wi-Fi LAN link (such as Estación
-  /// Faro UDP coordination) rather than Bluetooth LE, so transport icons,
+  /// Dock UDP coordination) rather than Bluetooth LE, so transport icons,
   /// status labels, and 120 Hz pacing never masquerade as BLE.
   final bool externalLinkOverWifi;
 
@@ -448,7 +448,10 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
   bool _showAuxiliaryCameraPreview = false;
   int _lastVisionTelemetryUs = 0;
   int _lastMiniFrameVisionUs = 0;
-  bool _userDisabledJoystickHands = false;
+  // A camera permission granted for another feature is not a request to
+  // start tracking. Only resume on a reconnect after opting in on this page.
+  bool _joystickHandsRequested = false;
+  int? _lastFrontHandCaptureUs;
   int _lastPassthroughHapticBucket = 0;
   bool _spatialHudVisible = false;
   double _lastSentPassthroughMix = 0.0;
@@ -1535,8 +1538,8 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
   String get _externalConnectionLabel =>
       widget.connectionLabel?.trim().isNotEmpty == true
       ? widget.connectionLabel!.trim()
-      : _isFaroWifiExternalLink
-      ? VrJoystickTranslationConstants.transportFaroWifi
+      : _isDockWifiExternalLink
+      ? VrJoystickTranslationConstants.transportDockWifi
       : widget.transportType == VrTransportType.bluetoothLe ||
             !widget.allowWifiConnection
       ? VrJoystickTranslationConstants.transportBluetoothLe
@@ -1549,18 +1552,18 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       widget.linkConnector != null &&
       (!widget.allowWifiConnection || !_useWifiOverride);
 
-  bool get _isFaroWifiExternalLink =>
+  bool get _isDockWifiExternalLink =>
       _usesExternalLink && widget.externalLinkOverWifi;
 
   bool get _showsBluetooth =>
       (!widget.allowWifiConnection || _usesExternalLink) &&
-      !_isFaroWifiExternalLink;
+      !_isDockWifiExternalLink;
 
   String get _primaryConnectButtonLabel {
-    if (_isFaroWifiExternalLink) {
+    if (_isDockWifiExternalLink) {
       return _isConnected
-          ? VrJoystickTranslationConstants.statusFaroWifiConnectedShort
-          : VrJoystickTranslationConstants.buttonConnectFaro;
+          ? VrJoystickTranslationConstants.statusDockWifiConnectedShort
+          : VrJoystickTranslationConstants.buttonConnectDock;
     }
     return _isConnected
         ? VrJoystickTranslationConstants.buttonReconnect
@@ -1570,7 +1573,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
   bool get _hasConnectionTarget =>
       _usesExternalLink || widget.allowWifiConnection;
 
-  String get _targetDescription => (_showsBluetooth || _isFaroWifiExternalLink)
+  String get _targetDescription => (_showsBluetooth || _isDockWifiExternalLink)
       ? _externalConnectionLabel
       : '${_lastTarget?.host ?? widget.targetHost ?? _discoveredHost ?? VrJoystickTranslationConstants.statusUnpairedLabel}${VrJoystickConstants.colonSeparator}$_targetPort${VrJoystickConstants.spaceOpenParen}$_transportLabel${VrJoystickConstants.closeParen}';
 
@@ -1713,6 +1716,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       _socket = socket;
       _lastVisionTelemetryUs = 0;
       _lastMiniFrameVisionUs = 0;
+      _lastFrontHandCaptureUs = null;
       _socketTarget = target;
       _socketGeneration = generation;
       _attachLinkQuality(socket);
@@ -1765,7 +1769,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       _sendState();
       _sendPublicTrackingMarker();
       unawaited(_announceAiCapabilities(socket, generation));
-      if (!_showsBluetooth && !_userDisabledJoystickHands) {
+      if (_joystickHandsRequested && _isForeground) {
         unawaited(_visionService.autoStartHandsIfPermitted());
       }
       // The callback is observational; a host storage failure must not tear
@@ -1789,8 +1793,8 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
           // Exceptions can contain the authenticated URL; don't echo secrets.
           _status = expired
               ? VrJoystickTranslationConstants.statusLinkExpired
-              : _isFaroWifiExternalLink
-              ? '${VrJoystickTranslationConstants.statusExternalConnectFailedPrefix}$_externalConnectionLabel${VrJoystickTranslationConstants.statusFaroConnectFailedSuffix}'
+              : _isDockWifiExternalLink
+              ? '${VrJoystickTranslationConstants.statusExternalConnectFailedPrefix}$_externalConnectionLabel${VrJoystickTranslationConstants.statusDockConnectFailedSuffix}'
               : _usesExternalLink
               ? '${VrJoystickTranslationConstants.statusExternalConnectFailedPrefix}$_externalConnectionLabel${VrJoystickTranslationConstants.statusExternalConnectFailedSuffix}'
               : VrJoystickTranslationConstants.statusWifiConnectFailed;
@@ -2315,6 +2319,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     _hostActions = const {};
     _desktopBridge = null;
     _desktopBridgeRevision = -1;
+    if (_joystickHandsRequested && !_visionService.bodyDetectionEnabled) {
+      unawaited(_visionService.stop());
+    }
     unawaited(_visionService.setDesktopOffloadPaused(false));
     _clearCast();
     _statePacer.reset();
@@ -2509,10 +2516,6 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     _commitUi(() {
       _spatialHudVisible = next;
     }, connection: true, settings: true);
-    if (next && !_visionService.handDetectionEnabled) {
-      _userDisabledJoystickHands = false;
-      unawaited(_visionService.enableHandsSensing(preferFrontCamera: true));
-    }
     _hapticClick();
     _sendPassthroughControlMessage(force: true);
     _sendState(force: true);
@@ -2520,12 +2523,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
 
   Future<void> _toggleJoystickHands() async {
     _hapticClick();
-    if (_visionService.handDetectionEnabled) {
-      _userDisabledJoystickHands = true;
-      await _visionService.disableHandsSensing();
-    } else {
-      _userDisabledJoystickHands = false;
+    _joystickHandsRequested = !_visionService.handDetectionEnabled;
+    if (_joystickHandsRequested) {
       await _visionService.enableHandsSensing(preferFrontCamera: true);
+    } else {
+      await _visionService.disableHandsSensing();
     }
     if (mounted) _commitUi(() {}, connection: true);
   }
@@ -2580,6 +2582,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
   void _sendVisionTelemetryMessageIfDue(int nowUs) {
     final ws = _socket;
     if (ws == null || !ws.isOpen || !_isConnected || !_isForeground) return;
+    final frontHands = _visionService.isFrontHandStream;
     final fastHands =
         _visionService.handDetectionEnabled ||
         _visionService.hasFreshMlHandSample;
@@ -2591,25 +2594,37 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
         ? ws as VrFastVisionLink
         : null;
     const bleHandsUs = 420000;
-    final minIntervalUs = fastHands
+    // A front-camera recognition already has its own adaptive budget. On
+    // Wi-Fi send it at completion instead of waiting for another stick tick.
+    final minIntervalUs = frontHands && !_showsBluetooth
+        ? 0
+        : fastHands
         ? (_showsBluetooth && fastLink == null ? bleHandsUs : 65000)
         : (_showsBluetooth ? 1500000 : 500000);
     if (nowUs - _lastVisionTelemetryUs < minIntervalUs) return;
     final includeMini =
-        !_showsBluetooth && (nowUs - _lastMiniFrameVisionUs >= 500000);
-    final payloadMap = _visionService.buildVisionTelemetryPayload(
-      includeMiniFrame: includeMini,
-    );
+        !frontHands &&
+        !_showsBluetooth &&
+        (nowUs - _lastMiniFrameVisionUs >= 500000);
+    final payloadMap = frontHands
+        ? _visionService.nextFrontHandTelemetry(
+            previousCaptureUs: _lastFrontHandCaptureUs,
+          )
+        : _visionService.buildVisionTelemetryPayload(
+            includeMiniFrame: includeMini,
+          );
     if (payloadMap == null) return;
     try {
-      if (fastLink != null) {
-        if (fastLink.trySendVision(payloadMap)) {
-          _lastVisionTelemetryUs = nowUs;
+      if (fastLink == null || !fastLink.trySendVision(payloadMap)) {
+        if (fastLink != null && nowUs - _lastVisionTelemetryUs < bleHandsUs) {
           return;
         }
-        if (nowUs - _lastVisionTelemetryUs < bleHandsUs) return;
+        ws.add(jsonEncode(payloadMap));
       }
-      ws.add(jsonEncode(payloadMap));
+      if (frontHands) {
+        _lastFrontHandCaptureUs =
+            payloadMap[VrJoystickConstants.fieldHandFrameUs] as int;
+      }
       _lastVisionTelemetryUs = nowUs;
       if (includeMini) _lastMiniFrameVisionUs = nowUs;
     } catch (_) {
@@ -2649,7 +2664,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
       final isBluetoothPacing =
           (widget.transportType == VrTransportType.bluetoothLe &&
               !_useWifiOverride &&
-              !_isFaroWifiExternalLink) &&
+              !_isDockWifiExternalLink) &&
           !(quality?.isUdpUpgraded ?? false);
       if (ws is VrCompactGamepadCapableLink &&
           (ws as VrCompactGamepadCapableLink).supportsCompactGamepadFrames &&
@@ -3137,7 +3152,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                                 Expanded(
                                   child:
                                       (_showsBluetooth ||
-                                          _isFaroWifiExternalLink)
+                                          _isDockWifiExternalLink)
                                       ? Column(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
@@ -3152,9 +3167,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                                             ),
                                             const SizedBox(height: 2),
                                             Text(
-                                              _isFaroWifiExternalLink
+                                              _isDockWifiExternalLink
                                                   ? VrJoystickTranslationConstants
-                                                        .settingsFaroWifiSubtitle
+                                                        .settingsDockWifiSubtitle
                                                   : _usesExternalLink
                                                   ? VrJoystickTranslationConstants
                                                         .settingsDirectBleSubtitle
@@ -3433,6 +3448,9 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                                         if (enabled) {
                                           await _visionService.start();
                                         } else {
+                                          _joystickHandsRequested = false;
+                                          await _visionService
+                                              .setHandDetectionEnabled(false);
                                           await _visionService.stop();
                                         }
                                       } finally {
@@ -3522,6 +3540,8 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                                         try {
                                           await _visionService
                                               .setHandDetectionEnabled(enabled);
+                                          _joystickHandsRequested =
+                                              _visionService.isFrontHandStream;
                                         } finally {
                                           if (ctx.mounted) {
                                             setModalState(
@@ -4600,7 +4620,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                 Icon(
                   _showsBluetooth
                       ? Icons.bluetooth_rounded
-                      : _isFaroWifiExternalLink
+                      : _isDockWifiExternalLink
                       ? (_isConnected
                             ? Icons.wifi_tethering_rounded
                             : Icons.portable_wifi_off_rounded)
@@ -4616,7 +4636,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 110),
                   child: Text(
-                    (_showsBluetooth || _isFaroWifiExternalLink)
+                    (_showsBluetooth || _isDockWifiExternalLink)
                         ? _externalConnectionLabel
                         : (_lastTarget?.host ??
                               (_ipController.text.isNotEmpty
@@ -6281,7 +6301,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                     behavior: HitTestBehavior.opaque,
                     onTap: () => unawaited(_toggleJoystickHands()),
                     child: Container(
-                      height: 20,
+                      height:
+                          constraints.maxHeight >=
+                              buttonHeight + 146 + buttonGap
+                          ? 44
+                          : 20,
                       padding: const EdgeInsets.symmetric(horizontal: 7),
                       decoration: BoxDecoration(
                         color: active
@@ -6307,7 +6331,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                           const SizedBox(width: 5),
                           Expanded(
                             child: Text(
-                              summary ?? 'Manos 2D → Visor (Activar)',
+                              summary ?? 'Activar vMudras · Frontal',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -6403,8 +6427,8 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
               children: [
                 Text(
                   bridge.castOffloadedToDesktop
-                      ? 'Vista en ${bridge.stationName ?? "PC Faro"} · Joystick liberado'
-                      : 'Puente activo · ${bridge.stationName ?? "PC Faro"}',
+                      ? 'Vista en ${bridge.stationName ?? "PC Dock Station"} · Joystick liberado'
+                      : 'Puente activo · ${bridge.stationName ?? "PC Dock Station"}',
                   style: const TextStyle(
                     color: Color(0xFF69F0AE),
                     fontSize: 10.5,
@@ -6554,7 +6578,7 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                   icon: Icon(
                     _showsBluetooth
                         ? Icons.bluetooth_rounded
-                        : _isFaroWifiExternalLink
+                        : _isDockWifiExternalLink
                         ? (_isConnected
                               ? Icons.wifi_tethering_rounded
                               : Icons.portable_wifi_off_rounded)

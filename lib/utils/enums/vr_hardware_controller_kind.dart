@@ -45,13 +45,13 @@ enum VrHardwareControllerKind {
   ),
 
   /// Two independent left & right Bluetooth controllers held one in each hand
-  /// for standing VR + PC «Estación Faro» 3D-VR (LinYuvo KS31-04 / KS42 / KS52 / KS53).
+  /// for standing VR + PC «Dock Station» 3D-VR (LinYuvo KS31-04 / KS42 / KS52 / KS53).
   dualHandSplitGyro(
     id: 'dual_hand_split_gyro',
     label: 'Mandos Dual-Hand LinYuvo KS31-04 (Izq + Der)',
     shortLabel: 'KS31-04 Dual-Hand',
     capabilitiesSummary:
-        'Mano Izq.: caminar + L/ZL · Mano Der.: mirar 360°, láser 3DoF y A/B/X/Y · Listo para 3D Faro',
+        'Mano Izq.: caminar + L/ZL · Mano Der.: mirar 360°, láser 3DoF y A/B/X/Y · Listo para 3D Dock',
   ),
 
   /// One-handed Bluetooth 6-axis Air Mouse / VR Ring / 3DoF wand emitting
