@@ -884,6 +884,24 @@ void main() {
       expect(service.desktopBridgeState?.substituteGyroWithPcVision, isTrue);
     },
   );
+
+  test(
+    'vrlizate.music control message emits on onMusicCommand without disrupting state',
+    () async {
+      final commands = <String>[];
+      final sub = service.onMusicCommand.listen(commands.add);
+      addTearDown(sub.cancel);
+      final socket = await connect();
+      socket.add(
+        jsonEncode({
+          'type': 'vrlizate.music',
+          'action': 'toggle',
+        }),
+      );
+      await waitUntil(() => commands.length == 1);
+      expect(commands.single, 'toggle');
+    },
+  );
 }
 
 class _RecordingLink implements VrControllerLink {

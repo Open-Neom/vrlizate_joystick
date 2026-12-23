@@ -1078,5 +1078,123 @@ void main() {
         isTrue,
       );
     });
+
+    test('Joy-Con / KS31 L + R chord emits musicToggle once without disrupting single presses', () {
+      final channel = VrHardwareControllerChannel.instance;
+      final actions = <VrHardwareMenuAction>[];
+      final sub = channel.menuActions.listen(actions.add);
+      addTearDown(sub.cancel);
+
+      // Reset channel chord state cleanly.
+      channel.debugEmitEvent(const VrRawHardwareControllerEvent.reset());
+
+      // Single L press + release -> no musicToggle.
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 101,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          hand: VrControllerHand.left,
+          keyCode: 102,
+          pressed: true,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 101,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          hand: VrControllerHand.left,
+          keyCode: 102,
+          pressed: false,
+        ),
+      );
+      expect(actions, isEmpty);
+
+      // Hold Left L (102) + press Right R (103) -> emits musicToggle once!
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 101,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          hand: VrControllerHand.left,
+          keyCode: 102,
+          pressed: true,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 102,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          hand: VrControllerHand.right,
+          keyCode: 103,
+          pressed: true,
+        ),
+      );
+      expect(actions, [VrHardwareMenuAction.musicToggle]);
+
+      // Repeat key-down while held must not re-fire.
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 102,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          hand: VrControllerHand.right,
+          keyCode: 103,
+          pressed: true,
+          repeatCount: 1,
+        ),
+      );
+      expect(actions, [VrHardwareMenuAction.musicToggle]);
+
+      // Release both -> re-arms for next chord.
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 101,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          hand: VrControllerHand.left,
+          keyCode: 102,
+          pressed: false,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 102,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          hand: VrControllerHand.right,
+          keyCode: 103,
+          pressed: false,
+        ),
+      );
+      // Reverse order: Right R first, then Left L -> fires again!
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 102,
+          vendorId: 0x057E,
+          productId: 0x2007,
+          hand: VrControllerHand.right,
+          keyCode: 103,
+          pressed: true,
+        ),
+      );
+      channel.debugEmitEvent(
+        const VrRawHardwareControllerEvent.key(
+          deviceId: 101,
+          vendorId: 0x057E,
+          productId: 0x2006,
+          hand: VrControllerHand.left,
+          keyCode: 102,
+          pressed: true,
+        ),
+      );
+      expect(actions, [
+        VrHardwareMenuAction.musicToggle,
+        VrHardwareMenuAction.musicToggle,
+      ]);
+      channel.debugEmitEvent(const VrRawHardwareControllerEvent.reset());
+    });
   });
 }

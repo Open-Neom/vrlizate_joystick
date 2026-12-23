@@ -511,7 +511,15 @@ class VrRawHardwareControllerEvent {
 }
 
 /// System panels are handled once by the active host, never by the scene.
-enum VrHardwareMenuAction { apps, settings, quickMenu, voiceStart, voiceStop, wordsphere }
+enum VrHardwareMenuAction {
+  apps,
+  settings,
+  quickMenu,
+  voiceStart,
+  voiceStop,
+  wordsphere,
+  musicToggle,
+}
 
 /// Platform channel bridge to Android's native `VrHardwareControllerPlugin`.
 class VrHardwareControllerChannel {
@@ -539,6 +547,9 @@ class VrHardwareControllerChannel {
 
   final _menus = StreamController<VrHardwareMenuAction>.broadcast(sync: true);
   final _heldMenus = <(int, VrHardwareMenuAction)>{};
+  bool _ks31LeftShoulderHeld = false;
+  bool _ks31RightShoulderHeld = false;
+  bool _ks31MusicChordConsumed = false;
 
   Stream<VrHardwareMenuAction> get menuActions => _menus.stream;
 
@@ -612,6 +623,9 @@ class VrHardwareControllerChannel {
     _pendingUps.clear();
     _heldMenus.clear();
     _heldMedia.clear();
+    _ks31LeftShoulderHeld = false;
+    _ks31RightShoulderHeld = false;
+    _ks31MusicChordConsumed = false;
   }
 
   void _publish(VrRawHardwareControllerEvent event) {
@@ -713,6 +727,30 @@ class VrHardwareControllerChannel {
           unawaited(vibrate(VrHapticPattern.menuToggle));
         }
         return;
+      } else if ((event.hand == VrControllerHand.left && event.keyCode == 102) ||
+          (event.hand == VrControllerHand.right && event.keyCode == 103)) {
+        // Joy-Con / LinYuvo KS31-04 L (102) + R (103) chord toggles Gigmeout
+        // Music cleanly across every scene without conflicting with + (Menu)
+        // or - (Settings). Single L/R presses pass straight through untouched.
+        final isLeftL = event.hand == VrControllerHand.left;
+        if (isLeftL) {
+          _ks31LeftShoulderHeld = event.pressed;
+        } else {
+          _ks31RightShoulderHeld = event.pressed;
+        }
+        if (!_ks31LeftShoulderHeld && !_ks31RightShoulderHeld) {
+          _ks31MusicChordConsumed = false;
+        }
+        if (_ks31LeftShoulderHeld &&
+            _ks31RightShoulderHeld &&
+            event.pressed &&
+            event.repeatCount == 0 &&
+            !_ks31MusicChordConsumed) {
+          _ks31MusicChordConsumed = true;
+          _menus.add(VrHardwareMenuAction.musicToggle);
+          unawaited(vibrate(VrHapticPattern.menuToggle));
+          return;
+        }
       }
     }
     if (event.isVrParkKey &&

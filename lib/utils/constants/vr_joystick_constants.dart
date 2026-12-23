@@ -220,6 +220,10 @@ abstract final class VrJoystickConstants {
   static const String passthroughControlType = 'vrlizate.passthrough';
   static const String passthroughStateMessageType =
       'vrlizate.passthrough.state';
+  static const String musicControlType = 'vrlizate.music';
+  static const String fieldMusicAction = 'action';
+  static const String musicActionToggle = 'toggle';
+  static const String keyJoystickMusicToggle = 'joystick_music_toggle';
   static const String visionTelemetryMessageType = 'vrlizate.visionTelemetry';
   static const String fieldPassthroughStyle = 'passthroughStyle';
   static const String fieldPassthroughSonarPulse = 'passthroughSonarPulse';

@@ -2568,6 +2568,22 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
     }
   }
 
+  void _sendMusicToggleCommand() {
+    _hapticClick();
+    final ws = _socket;
+    if (ws == null || !ws.isOpen || !_isConnected) return;
+    final payload = jsonEncode({
+      VrJoystickConstants.fieldType: VrJoystickConstants.musicControlType,
+      VrJoystickConstants.fieldMusicAction:
+          VrJoystickConstants.musicActionToggle,
+    });
+    try {
+      ws.add(payload);
+    } catch (_) {
+      _onDisconnected(ws);
+    }
+  }
+
   void _sendGesturePassthroughChange(double previousMix) {
     if ((_passthroughGesture.passthroughMix - previousMix).abs() > 0.000001) {
       _sendPassthroughControlMessage(force: true, userCommand: true);
@@ -4452,6 +4468,16 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
             return _buildConnectionPill();
           }),
           const SizedBox(width: 2),
+          IconButton(
+            key: const ValueKey(VrJoystickConstants.keyJoystickMusicToggle),
+            icon: const Icon(
+              Icons.headphones_rounded,
+              color: Color(0xFFF97316),
+              size: 19,
+            ),
+            tooltip: 'Música Gigmeout',
+            onPressed: _sendMusicToggleCommand,
+          ),
           IconButton(
             icon: const Icon(
               Icons.filter_center_focus_rounded,
@@ -6527,6 +6553,11 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                     width: 28,
                     height: 28,
                   ),
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(28, 28),
+                  ),
                   icon: const Icon(
                     Icons.arrow_back,
                     size: 18,
@@ -6548,12 +6579,39 @@ class _PhoneControllerPageState extends State<PhoneControllerPage>
                   ),
                 ),
                 IconButton(
+                  key: const ValueKey(
+                    VrJoystickConstants.keyJoystickMusicToggle,
+                  ),
+                  tooltip: 'Música Gigmeout',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 28,
+                    height: 28,
+                  ),
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(28, 28),
+                  ),
+                  icon: const Icon(
+                    Icons.headphones_rounded,
+                    size: 17,
+                    color: Color(0xFFF97316),
+                  ),
+                  onPressed: _sendMusicToggleCommand,
+                ),
+                IconButton(
                   tooltip:
                       VrJoystickTranslationConstants.tooltipSettingsAndMode,
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints.tightFor(
                     width: 28,
                     height: 28,
+                  ),
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(28, 28),
                   ),
                   icon: const Icon(
                     Icons.settings_rounded,

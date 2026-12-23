@@ -62,6 +62,7 @@ enum VrKs31Action {
   wordsphereQuick('wordsphere', 'Burbuja WordSphere 💬 (SR Izq)'),
   openMenu('menu', 'Menú Principal / Biblioteca VRlizate (+)'),
   openSettings('settings', 'Ajustes / HUD (−)'),
+  musicToggle('music_toggle', 'Música Gigmeout (L + R)'),
   voiceAssistant('mic', 'Hablar con Itzli IA (O siempre · ZL en Home/Menús)'),
   sprintTurbo('sprint', 'Sprint / Turbo (L3)'),
   recenterView('recenter', 'Recentrar Vista y Dual-IMU (R3)'),

@@ -165,10 +165,24 @@ class VrRemoteControllerService {
       StreamController<bool>.broadcast();
 
   final _actionChanges = StreamController<Map<String, String>>.broadcast();
+  final _musicCommandController = StreamController<String>.broadcast();
 
   /// Caption revisions for local controls. Held buttons and motion stay intact.
   Stream<Map<String, String>> get onRecommendedActionsChanged =>
       _actionChanges.stream;
+
+  /// Remote or local music toggle commands (e.g. from the 2D Smartphone
+  /// Joystick headphones button).
+  Stream<String> get onMusicCommand => _musicCommandController.stream;
+
+  /// Emits a music control command (default `'toggle'`) through the unified
+  /// controller stream.
+  void requestMusicCommand([
+    String action = VrJoystickConstants.musicActionToggle,
+  ]) {
+    if (_disposed) return;
+    _musicCommandController.add(action);
+  }
 
   Stream<RemoteControllerState> get onState => _stateController.stream;
   Stream<bool> get onConnectionChanged => _connectionController.stream;
@@ -1481,6 +1495,19 @@ class VrRemoteControllerService {
             return;
           }
           if (json[VrJoystickConstants.fieldType] ==
+              VrJoystickConstants.musicControlType) {
+            final rawAction = json[VrJoystickConstants.fieldMusicAction];
+            final action = rawAction is String &&
+                    const {'toggle', 'playPause', 'next', 'previous'}
+                        .contains(rawAction)
+                ? rawAction
+                : VrJoystickConstants.musicActionToggle;
+            if (!_disposed) {
+              _musicCommandController.add(action);
+            }
+            return;
+          }
+          if (json[VrJoystickConstants.fieldType] ==
               VrJoystickConstants.visionTelemetryMessageType) {
             _ingestVisionTelemetry(json);
             _emitWithLatchedPassthrough();
@@ -2593,5 +2620,6 @@ class VrRemoteControllerService {
     _stateController.close();
     _connectionController.close();
     _actionChanges.close();
+    _musicCommandController.close();
   }
 }
